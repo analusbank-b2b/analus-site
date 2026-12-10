@@ -1,8 +1,9 @@
 "use strict";
 
 (function () {
-javascript
-const API_BASE = "http://127.0.0.1:8000";
+  // CORREÇÃO: A API_BASE agora usa o endereço do próprio site de forma dinâmica
+  const API_BASE = window.location.origin;
+
   // 1. Injeta animações sutis de clique e transição sem alterar o tema base
   const style = document.createElement("style");
   style.textContent = `
@@ -217,10 +218,12 @@ const API_BASE = "http://127.0.0.1:8000";
         setMsg("verifyMsg", "ok", "Pagamento confirmado! Liberando portal...");
         await renderPortalFromToken(data.token);
       } else {
-        setMsg("verifyMsg", "info", "Pagamento ainda pendente de confirmação no servidor.");
+        // MENSAGEM ALTERADA AQUI CONFORME SUA SOLICITAÇÃO
+        setMsg("verifyMsg", "info", "Após o pagamento efetuado, envie o comprovante à Analus para a liberação do curso. (Referência: " + currentPixRef + ")");
       }
     } catch (err) {
-      setMsg("verifyMsg", "err", err.message);
+      // MENSAGEM DE ERRO TAMBÉM ALTERADA PARA FICAR MAIS AMIGÁVEL
+      setMsg("verifyMsg", "info", "Após o pagamento efetuado, envie o comprovante à Analus para a liberação do curso. (Referência: " + currentPixRef + ")");
     }
   };
 
@@ -288,7 +291,7 @@ const API_BASE = "http://127.0.0.1:8000";
     });
   }
 
-// Rota de simulação forçada (apenas para testes locais)
+  // Rota de simulação forçada (apenas para testes locais)
   window.forcePaymentAndOpenPortal = async function() {
     if (!currentPixRef) {
       return setMsg("verifyMsg", "err", "Gere uma cobrança Pix primeiro.");
@@ -312,8 +315,6 @@ const API_BASE = "http://127.0.0.1:8000";
       setMsg("verifyMsg", "err", err.message);
     }
   };
-
-
 
   // 6. Inventário real de materiais da pasta ./materials/
   async function loadMaterialsInventory() {
