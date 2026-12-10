@@ -1,7 +1,6 @@
 "use strict";
 
 (function () {
-  // CORREÇÃO: A API_BASE agora usa o endereço do próprio site de forma dinâmica
   const API_BASE = window.location.origin;
 
   // 1. Injeta animações sutis de clique e transição sem alterar o tema base
@@ -32,7 +31,6 @@
   `;
   document.head.appendChild(style);
 
-  
   function triggerPop(el) {
     if (!el) return;
     el.classList.remove("analus-pop");
@@ -44,12 +42,10 @@
     const target = e.target.closest("button, .btn, .tab-btn, summary");
     if (!target) return;
 
-    // Micro-animação de clique
     target.style.transition = "transform 160ms cubic-bezier(.22,.7,.2,1)";
     target.style.transform = "scale(0.97)";
     setTimeout(() => { target.style.transform = ""; }, 160);
 
-    // Efeito ripple
     if (!target.classList.contains("analus-ripple-host")) {
       target.classList.add("analus-ripple-host");
     }
@@ -62,7 +58,6 @@
     target.appendChild(ripple);
     setTimeout(() => ripple.remove(), 600);
 
-    // Anima troca de abas ou painéis próximos
     if (target.matches(".tab-btn")) {
       setTimeout(() => {
         triggerPop(document.getElementById("coordPanel"));
@@ -218,16 +213,13 @@
         setMsg("verifyMsg", "ok", "Pagamento confirmado! Liberando portal...");
         await renderPortalFromToken(data.token);
       } else {
-        // MENSAGEM ALTERADA AQUI CONFORME SUA SOLICITAÇÃO
         setMsg("verifyMsg", "info", "Após o pagamento efetuado, envie o comprovante à Analus para a liberação do curso. (Referência: " + currentPixRef + ")");
       }
     } catch (err) {
-      // MENSAGEM DE ERRO TAMBÉM ALTERADA PARA FICAR MAIS AMIGÁVEL
       setMsg("verifyMsg", "info", "Após o pagamento efetuado, envie o comprovante à Analus para a liberação do curso. (Referência: " + currentPixRef + ")");
     }
   };
 
-  // Intercepta submissão do checkoutForm se existir
   const checkoutForm = document.getElementById("checkoutForm");
   if (checkoutForm) {
     checkoutForm.addEventListener("submit", async (e) => {
@@ -291,17 +283,14 @@
     });
   }
 
-  // Rota de simulação forçada (apenas para testes locais)
   window.forcePaymentAndOpenPortal = async function() {
     if (!currentPixRef) {
       return setMsg("verifyMsg", "err", "Gere uma cobrança Pix primeiro.");
     }
     try {
       setMsg("verifyMsg", "info", "Simulando aprovação no backend...");
-      
-      // Chama a rota que força o pagamento no Python
       const res = await fetch(`${API_BASE}/api/pix/confirm/${encodeURIComponent(currentPixRef)}`, {
-        method: 'POST' // Importante: enviamos via POST, como o Python espera
+        method: 'POST'
       });
       const data = await res.json();
       
@@ -316,7 +305,6 @@
     }
   };
 
-  // 6. Inventário real de materiais da pasta ./materials/
   async function loadMaterialsInventory() {
     const container = document.getElementById("materials");
     if (!container) return;
@@ -339,4 +327,3 @@
 
   loadMaterialsInventory();
 })();
-
