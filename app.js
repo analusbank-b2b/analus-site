@@ -1,6 +1,7 @@
 "use strict";
 
 (function () {
+  // Força o JavaScript a usar o mesmo endereço onde o site está hospedado (Render, Localhost, etc)
   const API_BASE = window.location.origin;
 
   // 1. Injeta animações sutis de clique e transição sem alterar o tema base
@@ -85,7 +86,7 @@
     return data;
   }
 
-  // 2. Formulário de contratação / triagem -> /api/contracts
+  // 2. Formulário de contratação / triagem
   const contractForm = document.getElementById("contractForm");
   if (contractForm) {
     contractForm.addEventListener("submit", async (e) => {
@@ -108,12 +109,12 @@
         const data = await postJson("/api/contracts", payload);
         setMsg("contractMsg", "ok", `Solicitação registrada! Protocolo: ${data.protocolo}.`);
       } catch (err) {
-        setMsg("contractMsg", "err", `${err.message} (Verifique se o backend Python está rodando em ${API_BASE}).`);
+        setMsg("contractMsg", "err", `${err.message}`);
       }
     });
   }
 
-  // 3. Formulário de newsletter -> /api/newsletter
+  // 3. Formulário de newsletter
   const newsForm = document.getElementById("newsForm");
   if (newsForm) {
     newsForm.addEventListener("submit", async (e) => {
@@ -133,7 +134,7 @@
     });
   }
 
-  // 4. Atendimento B2B -> /api/b2b
+  // 4. Atendimento B2B
   window.requestB2B = async function () {
     const b2bSection = document.getElementById("treinamento-b2b");
     const inputs = b2bSection ? Array.from(b2bSection.querySelectorAll("input, select, textarea")) : [];
@@ -198,14 +199,18 @@
     }
   }
 
+  // 6. Função de verificação do Pix (Substitui a mensagem feia)
   window.verifyPayment = async function () {
     if (!currentPixRef) {
       return setMsg("verifyMsg", "err", "Gere uma cobrança Pix primeiro.");
     }
     try {
       setMsg("verifyMsg", "info", "Consultando status do pagamento no servidor...");
+      
+      // A rota correta do seu main.py novo
       const res = await fetch(`${API_BASE}/api/pix/status/${encodeURIComponent(currentPixRef)}`);
       const data = await res.json();
+      
       if (!res.ok) throw new Error(data.detail || "Erro ao consultar pagamento.");
 
       if (data.status === "PAID" && data.token) {
@@ -213,10 +218,12 @@
         setMsg("verifyMsg", "ok", "Pagamento confirmado! Liberando portal...");
         await renderPortalFromToken(data.token);
       } else {
-        setMsg("verifyMsg", "info", "Após o pagamento efetuado, envie o comprovante à Analus para a liberação do curso. (Referência: " + currentPixRef + ")");
+        // A SUA MENSAGEM PERSONALIZADA AQUI:
+        setMsg("verifyMsg", "info", `Após o pagamento efetuado, envie o comprovante à Analus para a liberação do curso. (Referência: ${currentPixRef})`);
       }
     } catch (err) {
-      setMsg("verifyMsg", "info", "Após o pagamento efetuado, envie o comprovante à Analus para a liberação do curso. (Referência: " + currentPixRef + ")");
+      // Fallback seguro caso o back-end esteja acordando no Render
+      setMsg("verifyMsg", "info", `Após o pagamento efetuado, envie o comprovante à Analus para a liberação do curso. (Referência: ${currentPixRef})`);
     }
   };
 
@@ -283,6 +290,7 @@
     });
   }
 
+  // Rota de simulação (usada pelo botão de demo, caso ele ainda exista)
   window.forcePaymentAndOpenPortal = async function() {
     if (!currentPixRef) {
       return setMsg("verifyMsg", "err", "Gere uma cobrança Pix primeiro.");
@@ -305,6 +313,7 @@
     }
   };
 
+  // 7. Inventário de materiais
   async function loadMaterialsInventory() {
     const container = document.getElementById("materials");
     if (!container) return;

@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import os
 from dotenv import load_dotenv
-
-# Carrega as variáveis do arquivo .env (para rodar local)
 load_dotenv()
 
 import base64
@@ -32,21 +30,16 @@ from pydantic import BaseModel, EmailStr, Field
 # ===========================================================================
 BASE_DIR = Path(__file__).resolve().parent
 MATERIALS_DIR = BASE_DIR / "materials"
+DATABASE_URL = os.getenv("DATABASE_URL", "")
 
-# Banco de dados PostgreSQL (Supabase)
-DATABASE_URL = os.getenv("DATABASE_URL")
-
-# Aponta para o seu arquivo index.html
 HTML_ENTRY = BASE_DIR / "index.html"
 
-# Gateway Pix e segurança de webhook
 GATEWAY_WEBHOOK_SECRET = os.getenv("GATEWAY_WEBHOOK_SECRET", "troque-este-segredo-em-producao")
-ALLOW_DEV_SETTLE = os.getenv("ALLOW_DEV_SETTLE", "false").lower() == "true"
+ALLOW_DEV_SETTLE = os.getenv("ALLOW_DEV_SETTLE", "true").lower() == "true"
 PIX_RECEIVER_NAME = os.getenv("PIX_RECEIVER_NAME", "ANALUS EDUCACAO")
 PIX_RECEIVER_CITY = os.getenv("PIX_RECEIVER_CITY", "NATAL")
 PIX_KEY = os.getenv("PIX_KEY", "financeiro@analus.com.br")
 
-# Envio de e-mail com PDF anexado (SMTP)
 SMTP_HOST = os.getenv("SMTP_HOST", "")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USER = os.getenv("SMTP_USER", "")
@@ -56,7 +49,6 @@ SMTP_TLS = os.getenv("SMTP_TLS", "true").lower() == "true"
 
 MATERIALS_DIR.mkdir(parents=True, exist_ok=True)
 
-# Catálogo de cursos
 COURSES_CATALOG: list[dict[str, Any]] = [
     {
         "slug": "oratoria", "title": "Oratória Estratégica", "aliases": ["oratoria", "oratória", "oratória estratégica"],
@@ -105,7 +97,6 @@ def resolve_course(course_input: str) -> dict[str, Any]:
     return COURSES_CATALOG[0]
 
 def ensure_course_pdfs() -> None:
-    # Apenas garante que a pasta existe. Não cria PDFs falsos se os reais já estiverem lá.
     for course in COURSES_CATALOG:
         pdf_path = MATERIALS_DIR / course["pdf_filename"]
         if not pdf_path.exists():
@@ -115,44 +106,49 @@ def init_db() -> None:
     if not DATABASE_URL:
         print("ERRO CRÍTICO: DATABASE_URL não configurada.")
         return
-        
-    with get_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS contracts (
-                    id SERIAL PRIMARY KEY, protocolo TEXT UNIQUE NOT NULL,
-                    nome TEXT NOT NULL, email TEXT NOT NULL, whatsapp TEXT, tipo TEXT,
-                    nivel TEXT, urgencia TEXT, descricao TEXT, created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS newsletter (
-                    id SERIAL PRIMARY KEY, nome TEXT,
-                    email TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS b2b_requests (
-                    id SERIAL PRIMARY KEY, protocolo TEXT UNIQUE NOT NULL,
-                    campos_json TEXT NOT NULL, created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS pix_orders (
-                    id SERIAL PRIMARY KEY, ref TEXT UNIQUE NOT NULL,
-                    nome TEXT NOT NULL, email TEXT NOT NULL, whatsapp TEXT, cpf TEXT,
-                    curso_slug TEXT NOT NULL, curso_titulo TEXT NOT NULL, pdf_filename TEXT NOT NULL,
-                    valor REAL NOT NULL, emv TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING',
-                    token TEXT UNIQUE, gateway_tx_id TEXT, gateway_confirmed_at TEXT,
-                    email_status TEXT NOT NULL DEFAULT 'PENDING', email_sent_at TEXT,
-                    created_at TEXT NOT NULL, paid_at TEXT
-                );
-                CREATE TABLE IF NOT EXISTS outbox_emails (
-                    id SERIAL PRIMARY KEY, pix_ref TEXT NOT NULL,
-                    recipient_email TEXT NOT NULL, subject TEXT NOT NULL, attachment_path TEXT NOT NULL,
-                    delivery_mode TEXT NOT NULL, status TEXT NOT NULL, error_detail TEXT, created_at TEXT NOT NULL
-                );
-            """)
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS contracts (
+                        id SERIAL PRIMARY KEY, protocolo TEXT UNIQUE NOT NULL,
+                        nome TEXT NOT NULL, email TEXT NOT NULL, whatsapp TEXT, tipo TEXT,
+                        nivel TEXT, urgencia TEXT, descricao TEXT, created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS newsletter (
+                        id SERIAL PRIMARY KEY, nome TEXT,
+                        email TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS b2b_requests (
+                        id SERIAL PRIMARY KEY, protocolo TEXT UNIQUE NOT NULL,
+                        campos_json TEXT NOT NULL, created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS pix_orders (
+                        id SERIAL PRIMARY KEY, ref TEXT UNIQUE NOT NULL,
+                        nome TEXT NOT NULL, email TEXT NOT NULL, whatsapp TEXT, cpf TEXT,
+                        curso_slug TEXT NOT NULL, curso_titulo TEXT NOT NULL, pdf_filename TEXT NOT NULL,
+                        valor REAL NOT NULL, emv TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING',
+                        token TEXT UNIQUE, gateway_tx_id TEXT, gateway_confirmed_at TEXT,
+                        email_status TEXT NOT NULL DEFAULT 'PENDING', email_sent_at TEXT,
+                        created_at TEXT NOT NULL, paid_at TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS outbox_emails (
+                        id SERIAL PRIMARY KEY, pix_ref TEXT NOT NULL,
+                        recipient_email TEXT NOT NULL, subject TEXT NOT NULL, attachment_path TEXT NOT NULL,
+                        delivery_mode TEXT NOT NULL, status TEXT NOT NULL, error_detail TEXT, created_at TEXT NOT NULL
+                    );
+                """)
+        print("Banco de dados inicializado com sucesso.")
+    except Exception as e:
+        print(f"AVISO: Não foi possível conectar ao banco de dados na inicialização: {e}")
 
 @contextmanager
 def get_db():
     if not DATABASE_URL:
         raise HTTPException(status_code=500, detail="Banco de dados não configurado.")
-    conn = psycopg2.connect(DATABASE_URL)
+    
+    # Adicionado connect_timeout para não travar o Render
+    conn = psycopg2.connect(DATABASE_URL, connect_timeout=10)
     conn.autocommit = True
     try:
         yield conn
@@ -441,4 +437,4 @@ def download_material(filename: str) -> FileResponse:
         raise HTTPException(status_code=403, detail="Acesso negado.")
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="PDF do curso não encontrado.")
-    return FileResponse(path=target, media_type="application/pdf", filename=safe_name) 
+    return FileResponse(path=target, media_type="application/pdf", filename=safe_name)
