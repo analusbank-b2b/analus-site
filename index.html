@@ -553,12 +553,13 @@ footer a:hover{ color:var(--sky-strong); }
 </div>
 <div class="msg" id="checkoutMsg" role="status"></div>
 </form>
-<div id="pixArea" style="display: none;" class="hidden"> ... </div><dl class="pay-info">
+<div class="hidden" id="pixArea">
+<dl class="pay-info">
 <div><dt>Favorecido</dt><dd>ANALUS</dd></div>
-<div><dt>Chave Pix</dt><dd>analusbank@gmail.com</dd></div>
-<div><dt>Conta PJ</dt><dd>RecargaPay PJ</dd></div>
+<div><dt>Pagamento</dt><dd>Pix seguro</dd></div>
+<div><dt>Cidade</dt><dd>Natal</dd></div>
 </dl>
-<p><strong>Valor:</strong> <span id="pixAmount"></span>  •  <strong>Referência:</strong> <span id="pixRef"></span>  •  <strong>Cidade:</strong> Natal</p>
+<p><strong>Valor:</strong> <span id="pixAmount"></span> • <strong>Referência:</strong> <span id="pixRef"></span></p>
 <div class="qr-box"><img alt="QR Code Pix" height="240" id="pixQr" width="240"/><p class="hint">Escaneie no aplicativo do seu banco.</p></div>
 <label for="pixEmv">Pix Copia e Cola</label>
 <div class="emv" id="pixEmv"></div>
@@ -566,10 +567,18 @@ footer a:hover{ color:var(--sky-strong); }
 <button class="btn btn-dark" onclick="copyPix()" type="button">Copiar código Pix</button>
 <button class="btn btn-gold" onclick="verifyPayment()" type="button">Já paguei — verificar acesso</button>
 </div>
-<p class="hint" id="pixStatus">Pedido registrado. Assim que o pagamento for confirmado pela ANALUS, você recebe o link de acesso por e-mail, WhatsApp e Direct do Instagram.</p>
+<p class="hint" id="pixStatus"></p>
 <div class="msg" id="verifyMsg" role="status"></div>
-
-<p class="small" style="display: none;">Sem backend ativo? Teste o fluxo da área protegida: <button onclick="forcePaymentAndOpenPortal()" type="button">Simulação (demonstração) — abrir portal de demonstração →</button></p></div>
+</div>
+<div class="panel mt" id="loginAluno">
+<p><strong>Já comprou?</strong> Digite os 4 últimos dígitos do WhatsApp usado na compra para abrir seu portal.</p>
+<div class="cta-row">
+<input aria-label="4 últimos dígitos do WhatsApp" id="portalDigits" inputmode="numeric" maxlength="4" placeholder="0000" style="max-width:120px"/>
+<button class="btn btn-dark" onclick="liberarAcesso()" type="button">Acessar portal</button>
+</div>
+<div class="msg" id="portalMsg" role="status"></div>
+</div>
+</div>
 </div>
 </section>
 <!-- PORTAL DO ALUNO -->
@@ -666,7 +675,7 @@ footer a:hover{ color:var(--sky-strong); }
 <h2 class="section-title">Vamos estruturar sua negociação ou equipe</h2>
 <p class="section-sub">Conte o ativo que deseja vender ou comprar (terrenos, apartamentos, casas, carros, motos ou operações B2B) ou solicite um treinamento in-company. Retornamos para agendar o primeiro passo.</p>
 <div class="center">
-<p><strong>E-mail:</strong> <a href="mailto:analusbank@gmail.com">analusbank@gmail.com</a>  •  <strong>Instagram:</strong> <a href="https://www.instagram.com/analus.on/" rel="noopener" target="_blank">@analus.on</a>  •  <strong>WhatsApp:</strong> <a href="https://wa.me/5584996127015" rel="noopener" target="_blank">(84) 99612-7015</a></p>
+<p><strong>E-mail:</strong> <a href="mailto:analusbank@gmail.com">analusbank@gmail.com</a>  •  <strong>Instagram:</strong> <a href="https://www.instagram.com/analus.on/" rel="noopener" target="_blank">@analus.on</a>  •  <strong>WhatsApp:</strong> <a href="https://wa.me/5584996127015" rel="noopener" target="_blank">(84) 99612-7015</a></p>
 <div class="cta-row">
 <a class="btn btn-dark" href="#contratacao">Solicitar triagem</a>
 <a class="btn btn-wa" href="https://wa.me/5584996127015?text=Ol%C3%A1%2C%20ANALUS!%20Quero%20agendar%20o%20primeiro%20passo." rel="noopener" target="_blank">Chamar no WhatsApp</a>
@@ -3275,7 +3284,29 @@ function pixEmv(amount, txid){
 function makeRef(courseId){
   return "ANALUS" + courseId.toUpperCase().slice(0,4) + Math.floor(1000 + Math.random()*9000);
 }
+const CURSO_API = {oratoria:"Oratória", vendas:"Vendas Consultivas", ia:"IA Aplicada", livro:"Obra completa Comunicação que Fecha"};
+const SLUG_TO_ID = {"oratoria":"oratoria","vendas-consultivas":"vendas","ia-aplicada":"ia","completo":"livro","coordenacao-comercial":"livro"};
+async function apiPost(path, body){
+  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Falha na comunicação com o servidor.");
+  return d;
+}
 let currentOrder = null;
+function qrFromText(text){
+  const qr = qrcode(0, "M"); qr.addData(text); qr.make();
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(qr.createSvgTag({cellSize:4,margin:4,scalable:true}));
+}
+function renderPix(order, emv, qrSrc, statusText){
+  document.getElementById("pixAmount").textContent = brl(order.price);
+  document.getElementById("pixRef").textContent = order.ref;
+  document.getElementById("pixEmv").textContent = emv;
+  const img = document.getElementById("pixQr");
+  img.src = qrSrc; img.alt = "QR Code Pix — " + order.courseTitle + " — " + brl(order.price);
+  document.getElementById("pixStatus").textContent = statusText;
+  document.getElementById("pixArea").classList.remove("hidden");
+  document.getElementById("pixArea").scrollIntoView({behavior:"smooth"});
+}
 document.getElementById("checkoutForm").addEventListener("submit", async function(e){
   e.preventDefault();
   const msg = document.getElementById("checkoutMsg");
@@ -3284,37 +3315,39 @@ document.getElementById("checkoutForm").addEventListener("submit", async functio
   const whatsapp = document.getElementById("b-wa").value.trim();
   const cpf = document.getElementById("b-cpf").value.trim();
   if(nome.length < 3){ showMsg(msg, "Informe seu nome completo para vincular sua licença individual.", "err"); return; }
-  if(!email.includes("@") || !email.includes(".")){ showMsg(msg, "Informe um e-mail válido para receber seu link exclusivo.", "err"); return; }
+  if(!email.includes("@") || !email.includes(".")){ showMsg(msg, "Informe um e-mail válido para receber seu material.", "err"); return; }
   if(whatsapp.replace(/\D/g,"").length < 10){ showMsg(msg, "Informe seu WhatsApp com DDD.", "err"); return; }
   if(!document.getElementById("b-lgpd").checked){ showMsg(msg, "Aceite o termo de Privacidade (LGPD) e a Licença Intransferível para continuar.", "err"); return; }
   const c = COURSES[selectedCourse];
-  const ref = makeRef(c.id);
-  const emv = pixEmv(c.price, ref);
-  currentOrder = {nome, email, whatsapp, cpf, courseId: c.id, courseTitle: c.title, price: c.price, ref, emv}; saveLocal("analus_pedidos", currentOrder);
-  document.getElementById("pixAmount").textContent = c.priceText;
-  document.getElementById("pixRef").textContent = ref;
-  document.getElementById("pixEmv").textContent = emv;
-  const qr = qrcode(0, "M"); qr.addData(emv); qr.make(); document.getElementById("pixQr").src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(qr.createSvgTag({cellSize:4,margin:4,scalable:true}));
-  document.getElementById("pixQr").alt = "QR Code Pix — " + c.title + " — " + c.priceText;
-  document.getElementById("pixArea").classList.remove("hidden");
-  document.getElementById("pixStatus").textContent = "QR Pix gerado. Após pagar, clique em “Avisar pagamento no WhatsApp” e envie o comprovante. A liberação do acesso é manual até que o backend de pagamentos esteja conectado.";
-  showMsg(msg, "Pix pronto. Faça o pagamento e avise a ANALUS pelo botão abaixo para iniciar a liberação.", "ok");
-  const paymentNotice = document.getElementById("pixManualNotice");
-  if(paymentNotice) paymentNotice.remove();
-  const notice = document.createElement("div");
-  notice.id = "pixManualNotice";
-  notice.className = "panel mt";
-  notice.innerHTML = '<p><strong>Próximo passo:</strong> depois de pagar, envie o comprovante pelo WhatsApp. A ANALUS confere o recebimento e encaminha o acesso.</p>';
-  const notify = document.createElement("a");
-  notify.className = "btn btn-wa";
-  notify.target = "_blank";
-  notify.rel = "noopener";
-  notify.href = waLink("Olá, ANALUS! Realizei o Pix do curso " + c.title + ". Valor: " + c.priceText + ". Referência: " + ref + ". Nome: " + nome + ". E-mail: " + email + ". WhatsApp: " + whatsapp + ". Vou encaminhar o comprovante.");
-  notify.textContent = "Avisar pagamento no WhatsApp";
-  notice.appendChild(notify);
-  document.getElementById("pixArea").appendChild(notice);
-  document.getElementById("pixArea").scrollIntoView({behavior:"smooth"});
-  try{ await postJSON("/api/checkout/iniciar", {nome, email, documento: cpf, cursoId: c.id==="livro" ? "completo" : c.id, metodoPagamento:"pix", transacaoId: ref}); }catch(err){ /* fluxo manual por WhatsApp permanece disponível */ }
+  const btn = this.querySelector('button[type="submit"]');
+  btn.disabled = true; btn.textContent = "Gerando Pix…";
+  showMsg(msg, "Gerando seu Pix seguro…", "info");
+  try{
+    const d = await apiPost("/api/wyzecash/create", {nome, email, whatsapp, cpf: cpf || null, curso: CURSO_API[c.id], valor: c.price});
+    if(d.checkout_url && !d.qr_code && !d.copy_paste){ window.location.href = d.checkout_url; return; }
+    let qrSrc = d.qr_code || "";
+    if(qrSrc && !/^(data:|https?:)/.test(qrSrc)) qrSrc = "data:image/png;base64," + qrSrc;
+    if(!qrSrc && d.copy_paste) qrSrc = qrFromText(d.copy_paste);
+    currentOrder = {nome, email, whatsapp, cpf, courseId: c.id, courseTitle: c.title, price: c.price, ref: d.ref, gateway: true};
+    saveLocal("analus_pedidos", currentOrder);
+    renderPix(currentOrder, d.copy_paste || "", qrSrc, "Pix gerado. Assim que o pagamento for confirmado, o material chega automaticamente no seu e-mail (confira também o spam).");
+    showMsg(msg, "Pix pronto! Pague no app do seu banco — o envio do curso é automático após a confirmação.", "ok");
+  }catch(err){
+    // Fallback: Pix manual com liberação pelo WhatsApp (backend/gateway indisponível)
+    const ref = makeRef(c.id), emv = pixEmv(c.price, ref);
+    currentOrder = {nome, email, whatsapp, cpf, courseId: c.id, courseTitle: c.title, price: c.price, ref, gateway: false};
+    saveLocal("analus_pedidos", currentOrder);
+    renderPix(currentOrder, emv, qrFromText(emv), "Gateway indisponível no momento. Pague o Pix acima e avise a ANALUS no WhatsApp com o comprovante para liberar o acesso.");
+    const old = document.getElementById("pixManualNotice"); if(old) old.remove();
+    const n = document.createElement("div"); n.id = "pixManualNotice"; n.className = "panel mt";
+    n.innerHTML = '<p><strong>Próximo passo:</strong> depois de pagar, envie o comprovante pelo WhatsApp.</p>';
+    const a = document.createElement("a"); a.className = "btn btn-wa"; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Avisar pagamento no WhatsApp";
+    a.href = waLink("Olá, ANALUS! Realizei o Pix do curso " + c.title + ". Valor: " + c.priceText + ". Referência: " + ref + ". Nome: " + nome + ". E-mail: " + email + ".");
+    n.appendChild(a); document.getElementById("pixArea").appendChild(n);
+    showMsg(msg, "Não foi possível usar o pagamento automático agora (" + err.message + "). Use o Pix abaixo e avise a ANALUS.", "info");
+  }finally{
+    btn.disabled = false; btn.textContent = "Gerar QR Pix";
+  }
 });
 function copyPix(){
   const emv = document.getElementById("pixEmv").textContent;
@@ -3324,21 +3357,30 @@ function copyPix(){
 async function verifyPayment(){
   const msg = document.getElementById("verifyMsg");
   if(!currentOrder){ showMsg(msg, "Gere o QR Pix primeiro.", "err"); return; }
-  showMsg(msg, "Verificando a confirmação junto à ANALUS…", "info");
-  try{
-    const r = await postJSON("/api/pagamento/status", {email: currentOrder.email, cursoId: currentOrder.courseId==="livro" ? "completo" : currentOrder.courseId, transacaoId: currentOrder.ref});
-    if(r && r.autorizado && r.token){
-      showMsg(msg, "Pagamento confirmado! Abrindo seu portal do aluno…", "ok");
-      openPortal(currentOrder.courseId, r.token, currentOrder.email, currentOrder.nome, false);
-      return;
-    }
-    showMsg(msg, "Pagamento ainda não confirmado. Se você já pagou, aguarde alguns minutos e tente novamente — ou chame a ANALUS no WhatsApp com a referência " + currentOrder.ref + ".", "info");
-  }catch(err){
-    const wa = waLink("Olá, ANALUS! Já paguei o curso " + currentOrder.courseTitle + " (" + brl(currentOrder.price) + "). Referência: " + currentOrder.ref + ". Nome: " + currentOrder.nome + ". E-mail: " + currentOrder.email + ".");
-    showMsg(msg, "Não foi possível confirmar automaticamente agora (backend indisponível). Avise a ANALUS no WhatsApp com a referência " + currentOrder.ref + " e receba o acesso.", "info");
-    const a = document.createElement("a"); a.className = "btn btn-wa mt"; a.href = wa; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Avisar pagamento no WhatsApp";
-    msg.appendChild(document.createElement("br")); msg.appendChild(a);
+  if(!currentOrder.gateway){
+    showMsg(msg, "Pagamento manual: avise a ANALUS no WhatsApp com a referência " + currentOrder.ref + " para receber o acesso.", "info"); return;
   }
+  showMsg(msg, "Verificando a confirmação do pagamento…", "info");
+  try{
+    const digits = currentOrder.whatsapp.replace(/\D/g,"").slice(-4);
+    const r = await apiPost("/api/portal/access", {last_digits: digits});
+    showMsg(msg, "Pagamento confirmado! Abrindo seu portal do aluno…", "ok");
+    openPortal(SLUG_TO_ID[r.curso_slug] || currentOrder.courseId, r.token, currentOrder.email, currentOrder.nome, false);
+  }catch(err){
+    showMsg(msg, "Pagamento ainda não confirmado. Assim que o Pix for compensado, o curso chega no seu e-mail. Tente novamente em instantes ou chame a ANALUS no WhatsApp com a referência " + currentOrder.ref + ".", "info");
+  }
+}
+async function liberarAcesso(){
+  const msg = document.getElementById("portalMsg");
+  const digits = document.getElementById("portalDigits").value.replace(/\D/g,"");
+  if(digits.length !== 4){ showMsg(msg, "Digite os 4 últimos números do WhatsApp usado na compra.", "err"); return; }
+  showMsg(msg, "Verificando…", "info");
+  try{
+    const r = await apiPost("/api/portal/access", {last_digits: digits});
+    const id = SLUG_TO_ID[r.curso_slug];
+    if(id){ showMsg(msg, "Acesso liberado!", "ok"); openPortal(id, r.token, "", "", false); }
+    else { showMsg(msg, "Compra confirmada! Seu material em PDF foi enviado ao e-mail da compra (confira o spam).", "ok"); }
+  }catch(err){ showMsg(msg, err.message, "err"); }
 }
 function openDemoPortal(){
   const c = COURSES[selectedCourse];
@@ -3439,11 +3481,6 @@ document.addEventListener("click", function(e) {
  const parent=link.closest(".lesson,.course-card") || link.parentElement;const older=parent.querySelector(".asset-note");if(older)older.remove();parent.append(note);
 });
 </script>
-</body>
-</html>
-
-<body>
-
 <script>
 
 /* ===== Microinterações acessíveis: progresso, navegação e entrada suave ===== */
@@ -3514,3 +3551,4 @@ document.addEventListener("click", function(e) {
 
 </script>
 </body>
+</html>
