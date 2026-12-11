@@ -11,7 +11,6 @@ import io
 import json
 import secrets
 import smtplib
-import requests
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -25,6 +24,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, EmailStr, Field
 
+# SDK Oficial do WyzeCash
+from wyzecash import WyzeCash, WyzeCashError, verify_webhook
+
 # ===========================================================================
 # 1. CONFIGURAÇÕES
 # ===========================================================================
@@ -35,7 +37,6 @@ DATABASE_URL = os.getenv("DATABASE_URL", "")
 # WyzeCash
 WYZECASH_API_KEY = os.getenv("WYZECASH_API_KEY", "")
 WYZECASH_WEBHOOK_SECRET = os.getenv("WYZECASH_WEBHOOK_SECRET", "")
-WYZECASH_API_URL = "https://api.wyzecash.com/v1/payments"
 
 # E-mail (SMTP)
 SMTP_HOST = os.getenv("SMTP_HOST", "")
@@ -47,6 +48,12 @@ SMTP_TLS = os.getenv("SMTP_TLS", "true").lower() == "true"
 
 HTML_ENTRY = BASE_DIR / "index.html"
 MATERIALS_DIR.mkdir(parents=True, exist_ok=True)
+
+# Inicializa o cliente do WyzeCash (usando o SDK oficial)
+if WYZECASH_API_KEY:
+    wyzecash = WyzeCash(WYZECASH_API_KEY)
+else:
+    wyzecash = None
 
 COURSES_CATALOG: list[dict[str, Any]] = [
     {
@@ -122,7 +129,7 @@ def init_db() -> None:
         print(f"AVISO: Erro no banco de dados na inicialização: {e}")
 
 # ===========================================================================
-# 3. E-MAIL E GERAÇÃO DE PDF
+# 3. E-MAIL
 # ===========================================================================
 def send_course_pdf_email(recipient_email: str, student_name: str, course_title: str, pdf_path: Path, access_token: str, ref_id: str) -> tuple[str, str, str | None]:
     subject = f"ANALUS — Seu material em PDF: {course_title} ({ref_id})"
@@ -165,7 +172,7 @@ class PortalAccessIn(BaseModel):
 # ===========================================================================
 # 5. APLICAÇÃO FASTAPI
 # ===========================================================================
-app = FastAPI(title="ANALUS API", version="4.0.0")
+app = FastAPI(title="ANALUS API", version="5.0.0")
 
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_credentials=False, allow_methods=["*"], allow_headers=["*"]
@@ -184,32 +191,24 @@ def serve_home() -> HTMLResponse:
 
 @app.post("/api/wyzecash/create")
 def create_wyze_payment(payload: WyzeCheckoutIn):
-    if not WYZECASH_API_KEY:
-        raise HTTPException(status_code=500, detail="Chave do WyzeCash não configurada no servidor.")
-    
-    headers = {
-        "Authorization": f"Bearer {WYZECASH_API_KEY}",
-        "Content-Type": "application/json"
-    }
-    
-    # Monta o payload que o WyzeCash espera
-    body = {
-        "amount": int(payload.valor * 100), # Valor em centavos
-        "description": f"ANALUS - {payload.curso}",
-        "customer": {
-            "name": payload.nome,
-            "email": payload.email,
-            "phone": payload.whatsapp
-        }
-    }
+    if not wyzecash:
+        raise HTTPException(status_code=500, detail="WyzeCash não configurado no servidor.")
     
     try:
-        # Faz a chamada para a API do WyzeCash
-        response = requests.post(WYZECASH_API_URL, json=body, headers=headers, timeout=15)
-        response.raise_for_status()
-        data = response.json()
+        # Usa o SDK oficial para criar a cobrança
+        cobranca = wyzecash.payments.create(
+            amount=int(payload.valor * 100), # Valor em centavos
+            description=f"ANALUS - {payload.curso}",
+        )
         
-        # Salva o pedido no banco como PENDENTE
+        # O SDK retorna o código Copia e Cola e, possivelmente, a imagem do QR Code
+        copia_e_cola = cobranca.get("copyPaste")
+        qr_code_base64 = cobranca.get("qrCodeImage")
+
+        if not copia_e_cola:
+            raise HTTPException(status_code=500, detail="WyzeCash não retornou o código Pix.")
+
+        # Salva o pedido no banco
         course = resolve_course(payload.curso)
         tx_ref = f"ANALUS{secrets.token_hex(4).upper()}"
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -222,49 +221,51 @@ def create_wyze_payment(payload: WyzeCheckoutIn):
                     (tx_ref, payload.nome, payload.email, payload.whatsapp, payload.cpf, course["slug"], course["title"], course["pdf_filename"], payload.valor, now_iso)
                 )
         
-        # Retorna os dados do WyzeCash para o frontend
+        # Retorna para o frontend
         return {
             "ref": tx_ref,
-            "qr_code": data.get("qrCodeImage"), 
-            "copy_paste": data.get("copyPaste"),
-            "checkout_url": data.get("checkoutUrl")
+            "qr_code": qr_code_base64, 
+            "copy_paste": copia_e_cola
         }
         
-    except requests.exceptions.RequestException as e:
-        raise HTTPException(status_code=400, detail=f"Erro no gateway WyzeCash: {str(e)}")
+    except WyzeCashError as e:
+        raise HTTPException(status_code=400, detail=f"Erro no WyzeCash: {e.message}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Erro interno: {str(e)}")
 
 @app.post("/api/wyzecash/webhook")
 async def wyzecash_webhook(request: Request):
     payload = await request.body()
     
-    # (Opcional) Validação da assinatura do WyzeCash
-    # Se eles fornecerem um segredo, você pode validar aqui. Por enquanto, vamos confiar no payload.
-    
-    try:
-        data = json.loads(payload.decode("utf-8"))
-    except Exception:
-        raise HTTPException(status_code=400, detail="Payload inválido.")
+    # Valida a assinatura do webhook (segurança)
+    if WYZECASH_WEBHOOK_SECRET:
+        try:
+            evento = verify_webhook(payload, request.headers.get("x-bukio-signature"), WYZECASH_WEBHOOK_SECRET)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Assinatura inválida: {str(e)}")
+    else:
+        # Fallback para quando não há segredo configurado (apenas para testes)
+        try:
+            evento = json.loads(payload.decode("utf-8"))
+        except Exception:
+            raise HTTPException(status_code=400, detail="Payload inválido.")
 
-    # O evento de pagamento confirmado no WyzeCash geralmente é "payment.paid"
-    if data.get("event") == "payment.paid":
-        # Pega a referência que enviamos ao criar o pedido (tx_ref)
-        ref = data.get("data", {}).get("metadata", {}).get("ref") or data.get("data", {}).get("reference")
+    # Evento de pagamento confirmado
+    if evento.get("event") == "payment.paid":
+        ref = evento.get("data", {}).get("metadata", {}).get("ref") or evento.get("data", {}).get("reference")
         
         if ref:
             now_iso = datetime.now(timezone.utc).isoformat()
             
             with get_db() as conn:
                 with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
-                    # Busca o pedido no banco
                     cur.execute("SELECT * FROM orders WHERE ref = %s", (ref,))
                     row = cur.fetchone()
                     
                     if row and row["status"] != "PAID":
-                        # Gera um token de acesso
                         token = f"ANL-{secrets.token_hex(8).upper()}"
                         pdf_path = MATERIALS_DIR / row["pdf_filename"]
                         
-                        # Envia o e-mail
                         email_status, _, _ = send_course_pdf_email(
                             recipient_email=row["email"],
                             student_name=row["nome"],
@@ -274,7 +275,6 @@ async def wyzecash_webhook(request: Request):
                             ref_id=ref
                         )
                         
-                        # Atualiza o status no banco
                         cur.execute(
                             """UPDATE orders SET status = 'PAID', token = %s, email_status = %s, paid_at = %s WHERE ref = %s""",
                             (token, email_status, now_iso, ref)
@@ -285,10 +285,8 @@ async def wyzecash_webhook(request: Request):
 
 @app.post("/api/portal/access")
 def validate_portal_access(payload: PortalAccessIn):
-    # Busca no banco se existe um pedido PAGO com esse final de celular
     with get_db() as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
-            # O LIKE '%1234' busca qualquer número que termine com 1234
             cur.execute("SELECT * FROM orders WHERE whatsapp LIKE %s AND status = 'PAID'", (f"%{payload.last_digits}",))
             row = cur.fetchone()
             
@@ -308,3 +306,5 @@ def download_material(filename: str) -> FileResponse:
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="PDF do curso não encontrado.")
     return FileResponse(path=target, media_type="application/pdf", filename=safe_name)
+
+    
