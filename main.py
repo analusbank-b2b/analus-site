@@ -20,6 +20,7 @@ from typing import Any, Literal
 import qrcode
 import psycopg2
 import psycopg2.extras
+import stripe
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
@@ -31,6 +32,8 @@ from pydantic import BaseModel, EmailStr, Field
 BASE_DIR = Path(__file__).resolve().parent
 MATERIALS_DIR = BASE_DIR / "materials"
 DATABASE_URL = os.getenv("DATABASE_URL", "")
+STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "")
+STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
 
 HTML_ENTRY = BASE_DIR / "index.html"
 
@@ -46,6 +49,9 @@ SMTP_USER = os.getenv("SMTP_USER", "")
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_FROM = os.getenv("SMTP_FROM", "contato@analus.com.br")
 SMTP_TLS = os.getenv("SMTP_TLS", "true").lower() == "true"
+
+if STRIPE_SECRET_KEY:
+    stripe.api_key = STRIPE_SECRET_KEY
 
 MATERIALS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -147,7 +153,6 @@ def get_db():
     if not DATABASE_URL:
         raise HTTPException(status_code=500, detail="Banco de dados não configurado.")
     
-    # Adicionado connect_timeout para não travar o Render
     conn = psycopg2.connect(DATABASE_URL, connect_timeout=10)
     conn.autocommit = True
     try:
@@ -156,45 +161,10 @@ def get_db():
         conn.close()
 
 # ===========================================================================
-# 3. PIX, QR CODE E E-MAIL
+# 3. E-MAIL
 # ===========================================================================
-def _tlv(tag: str, value: str) -> str:
-    return f"{tag}{len(value):02d}{value}"
-
-def _crc16_ccitt(payload: str) -> str:
-    crc = 0xFFFF
-    for byte in payload.encode("utf-8"):
-        crc ^= byte << 8
-        for _ in range(8):
-            if crc & 0x8000:
-                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
-            else:
-                crc = (crc << 1) & 0xFFFF
-    return f"{crc:04X}"
-
-def generate_pix_emv(amount: float, tx_ref: str) -> str:
-    merchant_account = _tlv("00", "br.gov.bcb.pix") + _tlv("01", PIX_KEY[:77])
-    additional_data = _tlv("05", tx_ref[:25])
-    raw = (
-        _tlv("00", "01") + _tlv("26", merchant_account) + _tlv("52", "0000") +
-        _tlv("53", "986") + _tlv("54", f"{amount:.2f}") + _tlv("58", "BR") +
-        _tlv("59", PIX_RECEIVER_NAME[:25]) + _tlv("60", PIX_RECEIVER_CITY[:15]) +
-        _tlv("62", additional_data) + "6304"
-    )
-    return raw + _crc16_ccitt(raw)
-
-def generate_qr_data_url(emv: str) -> str:
-    qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=6, border=2)
-    qr.add_data(emv)
-    qr.make(fit=True)
-    img = qr.make_image(fill_color="#16140f", back_color="#ffffff")
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    return f"data:image/png;base64,{b64}"
-
-def send_course_pdf_email(recipient_email, student_name, course_title, pdf_path, access_token, pix_ref) -> tuple[str, str, str | None]:
-    subject = f"ANALUS — Seu material em PDF: {course_title} ({pix_ref})"
+def send_course_pdf_email(recipient_email: str, student_name: str, course_title: str, pdf_path: Path, access_token: str, ref_id: str) -> tuple[str, str, str | None]:
+    subject = f"ANALUS — Seu material em PDF: {course_title} ({ref_id})"
     body = f"Olá, {student_name},\n\nSeu pagamento para o curso '{course_title}' foi confirmado.\nSeu token de acesso: {access_token}\n\nEquipe ANALUS"
     
     if not pdf_path.exists():
@@ -216,49 +186,6 @@ def send_course_pdf_email(recipient_email, student_name, course_title, pdf_path,
         except Exception as exc:
             return ("FAILED", "smtp", str(exc))
     return ("QUEUED_LOCAL", "local_outbox", None)
-
-def settle_pix_order(pix_ref: str, gateway_tx_id: str | None = None) -> dict[str, Any]:
-    now_iso = datetime.now(timezone.utc).isoformat()
-    resolved_tx_id = gateway_tx_id or f"GW-{secrets.token_hex(6).upper()}"
-
-    with get_db() as conn:
-        with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
-            cur.execute("SELECT * FROM pix_orders WHERE ref = %s", (pix_ref,))
-            row = cur.fetchone()
-            if not row: raise HTTPException(status_code=404, detail="Cobrança Pix não encontrada.")
-            
-            order = dict(row)
-            token = order["token"] or f"ANL-{secrets.token_hex(8).upper()}"
-            pdf_path = MATERIALS_DIR / order["pdf_filename"]
-
-            if order["email_status"] != "SENT":
-                email_status, delivery_mode, err_detail = send_course_pdf_email(
-                    order["email"], order["nome"], order["curso_titulo"], pdf_path, token, pix_ref
-                )
-                email_sent_at = now_iso if email_status in {"SENT", "QUEUED_LOCAL"} else None
-                cur.execute(
-                    """INSERT INTO outbox_emails (pix_ref, recipient_email, subject, attachment_path, delivery_mode, status, error_detail, created_at) 
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                    (pix_ref, order["email"], f"ANALUS — {order['curso_titulo']} ({pix_ref})", str(pdf_path), delivery_mode, email_status, err_detail, now_iso),
-                )
-            else:
-                email_status = order["email_status"]
-                email_sent_at = order["email_sent_at"]
-
-            cur.execute(
-                """UPDATE pix_orders SET status = 'PAID', token = %s, gateway_tx_id = COALESCE(%s, gateway_tx_id), 
-                   gateway_confirmed_at = COALESCE(gateway_confirmed_at, %s), email_status = %s, 
-                   email_sent_at = COALESCE(email_sent_at, %s), paid_at = COALESCE(paid_at, %s) WHERE ref = %s""",
-                (token, resolved_tx_id, now_iso, email_status, email_sent_at, now_iso, pix_ref),
-            )
-            cur.execute("SELECT * FROM pix_orders WHERE ref = %s", (pix_ref,))
-            updated = dict(cur.fetchone())
-
-    return {
-        "ref": updated["ref"], "status": updated["status"], "token": updated["token"],
-        "gateway_confirmation": {"confirmed": True, "gateway_tx_id": updated["gateway_tx_id"], "confirmed_at": updated["gateway_confirmed_at"]},
-        "email_delivery": {"recipient": updated["email"], "attachment": updated["pdf_filename"], "status": updated["email_status"], "sent_at": updated["email_sent_at"]},
-    }
 
 # ===========================================================================
 # 4. SCHEMAS E APLICAÇÃO FASTAPI
@@ -287,11 +214,6 @@ class PixCreateIn(BaseModel):
     curso: str = Field(..., min_length=2)
     valor: float = Field(..., gt=0)
 
-class GatewayConfirmIn(BaseModel):
-    ref: str
-    status: Literal["PAID", "CONFIRMED", "APPROVED"] = "PAID"
-    gateway_tx_id: str | None = None
-
 app = FastAPI(title="ANALUS API", version="1.0.0")
 
 app.add_middleware(
@@ -315,99 +237,52 @@ def serve_home() -> HTMLResponse:
 def api_status():
     return {"status": "online", "empresa": "ANALUS", "versao": "1.0.0"}
 
-@app.post("/api/contracts")
-def create_contract(payload: ContractIn) -> dict[str, Any]:
-    protocolo = f"ANL-CTR-{datetime.now().strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
-    now_iso = datetime.now(timezone.utc).isoformat()
-    with get_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """INSERT INTO contracts (protocolo, nome, email, whatsapp, tipo, nivel, urgencia, descricao, created_at) 
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                (protocolo, payload.nome.strip(), str(payload.email).strip().lower(), (payload.whatsapp or "").strip(), (payload.tipo or "").strip(), (payload.nivel or "").strip(), (payload.urgencia or "").strip(), (payload.descricao or "").strip(), now_iso),
-            )
-    return {"ok": True, "protocolo": protocolo}
+# --- ROTAS DA STRIPE (O Novo Fluxo) ---
+@app.post("/api/webhooks/stripe")
+async def stripe_webhook(request: Request):
+    payload = await request.body()
+    sig_header = request.headers.get("stripe-signature")
+    
+    if not STRIPE_WEBHOOK_SECRET:
+        raise HTTPException(status_code=500, detail="Webhook secret não configurado.")
 
-@app.post("/api/newsletter")
-def subscribe_newsletter(payload: NewsletterIn) -> dict[str, Any]:
-    now_iso = datetime.now(timezone.utc).isoformat()
-    email_norm = str(payload.email).strip().lower()
-    with get_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """INSERT INTO newsletter (nome, email, created_at) VALUES (%s, %s, %s) 
-                   ON CONFLICT(email) DO UPDATE SET nome = COALESCE(EXCLUDED.nome, newsletter.nome)""",
-                ((payload.nome or "").strip(), email_norm, now_iso),
-            )
-    return {"ok": True, "message": "Cadastro confirmado com sucesso."}
-
-@app.post("/api/b2b")
-def create_b2b_request(payload: B2BIn) -> dict[str, Any]:
-    protocolo = f"ANL-B2B-{datetime.now().strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
-    now_iso = datetime.now(timezone.utc).isoformat()
-    with get_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO b2b_requests (protocolo, campos_json, created_at) VALUES (%s, %s, %s)",
-                (protocolo, json.dumps(payload.campos, ensure_ascii=False), now_iso),
-            )
-    return {"ok": True, "protocolo": protocolo}
-
-@app.post("/api/pix/create")
-def create_pix_order(payload: PixCreateIn) -> dict[str, Any]:
-    course = resolve_course(payload.curso)
-    tx_ref = f"ANALUS{secrets.token_hex(4).upper()}"
-    emv = generate_pix_emv(amount=payload.valor, tx_ref=tx_ref)
-    qr_data_url = generate_qr_data_url(emv)
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    with get_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """INSERT INTO pix_orders (ref, nome, email, whatsapp, cpf, curso_slug, curso_titulo, pdf_filename, valor, emv, status, created_at) 
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDING', %s)""",
-                (tx_ref, payload.nome.strip(), str(payload.email).strip().lower(), (payload.whatsapp or "").strip(), (payload.cpf or "").strip(), course["slug"], course["title"], course["pdf_filename"], float(payload.valor), emv, now_iso),
-            )
-    return {"ref": tx_ref, "emv": emv, "qr_data_url": qr_data_url, "curso": course["title"], "pdf_filename": course["pdf_filename"], "status": "PENDING"}
-
-@app.get("/api/pix/status/{ref}")
-def get_pix_status(ref: str) -> dict[str, Any]:
-    with get_db() as conn:
-        with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
-            cur.execute("SELECT * FROM pix_orders WHERE ref = %s", (ref,))
-            row = cur.fetchone()
-    if not row: raise HTTPException(status_code=404, detail="Referência Pix não encontrada.")
-    return {"ref": row["ref"], "status": row["status"], "token": row["token"] if row["status"] == "PAID" else None, "gateway_confirmed_at": row["gateway_confirmed_at"], "email_status": row["email_status"]}
-
-@app.post("/api/webhooks/pix")
-async def gateway_pix_webhook(request: Request, x_gateway_signature: str | None = Header(default=None)) -> dict[str, Any]:
-    raw_body = await request.body()
-    expected_sig = hmac.new(GATEWAY_WEBHOOK_SECRET.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    if x_gateway_signature:
-        provided = x_gateway_signature.replace("sha256=", "").strip()
-        if not hmac.compare_digest(provided, expected_sig):
-            raise HTTPException(status_code=401, detail="Assinatura inválida.")
     try:
-        data = json.loads(raw_body.decode("utf-8"))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail="JSON inválido.") from exc
-    ref = data.get("ref") or data.get("reference") or data.get("txid")
-    status = str(data.get("status", "")).upper()
-    gateway_tx_id = data.get("gateway_tx_id") or data.get("endToEndId")
-    if not ref: raise HTTPException(status_code=422, detail="Campo 'ref' obrigatório.")
-    if status in {"PAID", "CONFIRMED", "APPROVED", "CONCLUIDA"}:
-        result = settle_pix_order(pix_ref=str(ref), gateway_tx_id=gateway_tx_id)
-        return {"ok": True, **result}
-    return {"ok": True, "ref": ref, "status": status or "IGNORED"}
+        event = stripe.Webhook.construct_event(
+            payload, sig_header, STRIPE_WEBHOOK_SECRET
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
-@app.post("/api/gateway/confirm")
-def confirm_payment_in_gateway(payload: GatewayConfirmIn) -> dict[str, Any]:
-    return settle_pix_order(pix_ref=payload.ref, gateway_tx_id=payload.gateway_tx_id)
+    # Se o pagamento foi concluído com sucesso
+    if event['type'] == 'checkout.session.completed':
+        session = event['data']['object']
+        customer_email = session.get('customer_email')
+        session_id = session.get('id')
+        
+        # Como o Payment Link não envia o "curso" facilmente, o padrão será oratória
+        # Se você criar links para cada curso, pode checar o valor (amount_total) e decidir
+        course = COURSES_CATALOG[0] 
+        pdf_path = MATERIALS_DIR / course["pdf_filename"]
+        token = f"ANL-{secrets.token_hex(8).upper()}"
+        
+        print(f"[STRIPE] Pagamento confirmado para {customer_email}. Enviando PDF...")
+        
+        # Envia o e-mail
+        status, mode, err = send_course_pdf_email(customer_email, "Cliente Stripe", course["title"], pdf_path, token, session_id)
+        
+        # Salva no banco (opcional, mas recomendado)
+        try:
+            with get_db() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """INSERT INTO pix_orders (ref, nome, email, curso_slug, curso_titulo, pdf_filename, valor, emv, status, token, email_status, created_at) 
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'PAID', %s, %s, %s)""",
+                        (session_id, "Cliente Stripe", customer_email, course["slug"], course["title"], course["pdf_filename"], 97.00, "STRIPE", token, status, datetime.now(timezone.utc).isoformat())
+                    )
+        except Exception as db_err:
+            print(f"Erro ao salvar no banco após Stripe: {db_err}")
 
-@app.api_route("/api/pix/confirm/{ref}", methods=["GET", "POST"])
-def dev_confirm_pix(ref: str) -> dict[str, Any]:
-    if not ALLOW_DEV_SETTLE: raise HTTPException(status_code=403, detail="Confirmação direta desabilitada.")
-    return settle_pix_order(pix_ref=ref)
+    return {"status": "success"}
 
 @app.get("/api/portal/{token}")
 def get_student_portal(token: str) -> dict[str, Any]:
