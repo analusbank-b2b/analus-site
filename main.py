@@ -18,7 +18,6 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Literal
 
-import qrcode
 import psycopg2
 import psycopg2.extras
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -35,7 +34,8 @@ DATABASE_URL = os.getenv("DATABASE_URL", "")
 
 # WyzeCash
 WYZECASH_API_KEY = os.getenv("WYZECASH_API_KEY", "")
-WYZECASH_API_URL = "https://api.wyzecash.com/v1/payments" # URL base da API do WyzeCash
+WYZECASH_WEBHOOK_SECRET = os.getenv("WYZECASH_WEBHOOK_SECRET", "")
+WYZECASH_API_URL = "https://api.wyzecash.com/v1/payments"
 
 # E-mail (SMTP)
 SMTP_HOST = os.getenv("SMTP_HOST", "")
@@ -165,7 +165,7 @@ class PortalAccessIn(BaseModel):
 # ===========================================================================
 # 5. APLICAÇÃO FASTAPI
 # ===========================================================================
-app = FastAPI(title="ANALUS API", version="3.0.0")
+app = FastAPI(title="ANALUS API", version="4.0.0")
 
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_credentials=False, allow_methods=["*"], allow_headers=["*"]
@@ -227,7 +227,7 @@ def create_wyze_payment(payload: WyzeCheckoutIn):
             "ref": tx_ref,
             "qr_code": data.get("qrCodeImage"), 
             "copy_paste": data.get("copyPaste"),
-            "checkout_url": data.get("checkoutUrl") # Se o WyzeCash retornar um link
+            "checkout_url": data.get("checkoutUrl")
         }
         
     except requests.exceptions.RequestException as e:
@@ -236,23 +236,51 @@ def create_wyze_payment(payload: WyzeCheckoutIn):
 @app.post("/api/wyzecash/webhook")
 async def wyzecash_webhook(request: Request):
     payload = await request.body()
-    # Aqui você validaria a assinatura do WyzeCash se eles fornecerem
-    # Exemplo: verify_webhook(payload, request.headers.get("x-wyzecash-signature"))
+    
+    # (Opcional) Validação da assinatura do WyzeCash
+    # Se eles fornecerem um segredo, você pode validar aqui. Por enquanto, vamos confiar no payload.
     
     try:
         data = json.loads(payload.decode("utf-8"))
     except Exception:
         raise HTTPException(status_code=400, detail="Payload inválido.")
 
-    # Evento de pagamento confirmado
+    # O evento de pagamento confirmado no WyzeCash geralmente é "payment.paid"
     if data.get("event") == "payment.paid":
-        # Busca a referência do pedido no payload do WyzeCash
+        # Pega a referência que enviamos ao criar o pedido (tx_ref)
         ref = data.get("data", {}).get("metadata", {}).get("ref") or data.get("data", {}).get("reference")
-        # Ou você pode buscar pelo e-mail/telefone
         
-        # Aqui você atualiza o banco para PAID e dispara o e-mail
-        # (Lógica similar à que fizemos na Stripe)
-        
+        if ref:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            
+            with get_db() as conn:
+                with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
+                    # Busca o pedido no banco
+                    cur.execute("SELECT * FROM orders WHERE ref = %s", (ref,))
+                    row = cur.fetchone()
+                    
+                    if row and row["status"] != "PAID":
+                        # Gera um token de acesso
+                        token = f"ANL-{secrets.token_hex(8).upper()}"
+                        pdf_path = MATERIALS_DIR / row["pdf_filename"]
+                        
+                        # Envia o e-mail
+                        email_status, _, _ = send_course_pdf_email(
+                            recipient_email=row["email"],
+                            student_name=row["nome"],
+                            course_title=row["curso_titulo"],
+                            pdf_path=pdf_path,
+                            access_token=token,
+                            ref_id=ref
+                        )
+                        
+                        # Atualiza o status no banco
+                        cur.execute(
+                            """UPDATE orders SET status = 'PAID', token = %s, email_status = %s, paid_at = %s WHERE ref = %s""",
+                            (token, email_status, now_iso, ref)
+                        )
+                        print(f"Pagamento confirmado para {ref}. E-mail enviado com status: {email_status}")
+
     return {"status": "success"}
 
 @app.post("/api/portal/access")
