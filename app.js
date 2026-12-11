@@ -1,34 +1,25 @@
 "use strict";
 
 (function () {
-  // Força o JavaScript a usar o mesmo endereço onde o site está hospedado (Render, Localhost, etc)
+  // Força o JavaScript a usar o mesmo endereço onde o site está hospedado
   const API_BASE = window.location.origin;
+  
+  // O SEU LINK DA STRIPE AQUI
+  const STRIPE_PAYMENT_LINK = "https://buy.stripe.com/7sY14f1Q80Jx8EP3in87K01";
 
-  // 1. Injeta animações sutis de clique e transição sem alterar o tema base
+  // 1. Injeta animações sutis de clique e transição
   const style = document.createElement("style");
   style.textContent = `
     .analus-ripple-host { position: relative; overflow: hidden; }
     .analus-ripple {
-      position: absolute;
-      border-radius: 999px;
-      background: rgba(139, 184, 212, 0.45);
-      transform: translate(-50%, -50%) scale(0);
-      animation: analusRipple 550ms cubic-bezier(.22,.7,.2,1) forwards;
+      position: absolute; border-radius: 999px; background: rgba(139, 184, 212, 0.45);
+      transform: translate(-50%, -50%) scale(0); animation: analusRipple 550ms cubic-bezier(.22,.7,.2,1) forwards;
       pointer-events: none;
     }
-    @keyframes analusRipple {
-      to { transform: translate(-50%, -50%) scale(3.6); opacity: 0; }
-    }
-    .analus-pop {
-      animation: analusPop 320ms cubic-bezier(.22,.7,.2,1);
-    }
-    @keyframes analusPop {
-      0% { opacity: 0.35; transform: translateY(8px) scale(0.99); }
-      100% { opacity: 1; transform: translateY(0) scale(1); }
-    }
-    details[open] > *:not(summary) {
-      animation: analusPop 260ms cubic-bezier(.22,.7,.2,1);
-    }
+    @keyframes analusRipple { to { transform: translate(-50%, -50%) scale(3.6); opacity: 0; } }
+    .analus-pop { animation: analusPop 320ms cubic-bezier(.22,.7,.2,1); }
+    @keyframes analusPop { 0% { opacity: 0.35; transform: translateY(8px) scale(0.99); } 100% { opacity: 1; transform: translateY(0) scale(1); } }
+    details[open] > *:not(summary) { animation: analusPop 260ms cubic-bezier(.22,.7,.2,1); }
   `;
   document.head.appendChild(style);
 
@@ -42,14 +33,13 @@
   document.addEventListener("click", (e) => {
     const target = e.target.closest("button, .btn, .tab-btn, summary");
     if (!target) return;
-
+    
     target.style.transition = "transform 160ms cubic-bezier(.22,.7,.2,1)";
     target.style.transform = "scale(0.97)";
     setTimeout(() => { target.style.transform = ""; }, 160);
 
-    if (!target.classList.contains("analus-ripple-host")) {
-      target.classList.add("analus-ripple-host");
-    }
+    if (!target.classList.contains("analus-ripple-host")) target.classList.add("analus-ripple-host");
+    
     const rect = target.getBoundingClientRect();
     const ripple = document.createElement("span");
     ripple.className = "analus-ripple";
@@ -86,15 +76,12 @@
     return data;
   }
 
-  // 2. Formulário de contratação / triagem
+  // 2. Formulário de contratação
   const contractForm = document.getElementById("contractForm");
   if (contractForm) {
     contractForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const lgpd = document.getElementById("c-lgpd")?.checked;
-      if (!lgpd) {
-        return setMsg("contractMsg", "err", "Confirme o aceite da LGPD antes de enviar.");
-      }
+      if (!document.getElementById("c-lgpd")?.checked) return setMsg("contractMsg", "err", "Confirme o aceite da LGPD.");
       const payload = {
         nome: document.getElementById("c-nome")?.value?.trim(),
         email: document.getElementById("c-email")?.value?.trim(),
@@ -105,16 +92,16 @@
         descricao: document.getElementById("c-desc")?.value?.trim(),
       };
       try {
-        setMsg("contractMsg", "info", "Registrando solicitação no servidor ANALUS...");
+        setMsg("contractMsg", "info", "Registrando solicitação...");
         const data = await postJson("/api/contracts", payload);
         setMsg("contractMsg", "ok", `Solicitação registrada! Protocolo: ${data.protocolo}.`);
       } catch (err) {
-        setMsg("contractMsg", "err", `${err.message}`);
+        setMsg("contractMsg", "err", err.message);
       }
     });
   }
 
-  // 3. Formulário de newsletter
+  // 3. Newsletter
   const newsForm = document.getElementById("newsForm");
   if (newsForm) {
     newsForm.addEventListener("submit", async (e) => {
@@ -124,9 +111,9 @@
         email: document.getElementById("n-email")?.value?.trim(),
       };
       try {
-        setMsg("newsMsg", "info", "Enviando cadastro...");
+        setMsg("newsMsg", "info", "Enviando...");
         const data = await postJson("/api/newsletter", payload);
-        setMsg("newsMsg", "ok", data.message || "Cadastro confirmado com sucesso.");
+        setMsg("newsMsg", "ok", data.message || "Cadastro confirmado.");
         newsForm.reset();
       } catch (err) {
         setMsg("newsMsg", "err", err.message);
@@ -134,33 +121,27 @@
     });
   }
 
-  // 4. Atendimento B2B
+  // 4. B2B
   window.requestB2B = async function () {
     const b2bSection = document.getElementById("treinamento-b2b");
     const inputs = b2bSection ? Array.from(b2bSection.querySelectorAll("input, select, textarea")) : [];
-    const payload = {
-      campos: inputs.map((el) => ({
-        label: el.previousElementSibling?.textContent?.trim() || el.name || el.id || "campo",
-        valor: el.value,
-      })),
-    };
+    const payload = { campos: inputs.map((el) => ({ label: el.previousElementSibling?.textContent?.trim() || el.name || "campo", valor: el.value })) };
     try {
-      setMsg("b2bMsg", "info", "Registrando demanda B2B no servidor...");
+      setMsg("b2bMsg", "info", "Registrando demanda...");
       const data = await postJson("/api/b2b", payload);
-      setMsg("b2bMsg", "ok", `Demanda B2B registrada! Protocolo: ${data.protocolo}.`);
+      setMsg("b2bMsg", "ok", `Demanda registrada! Protocolo: ${data.protocolo}.`);
     } catch (err) {
       setMsg("b2bMsg", "err", err.message);
     }
   };
 
-  // 5. Checkout Pix + Verificação de Token + Portal do Aluno
-  let pixPollTimer = null;
-  let currentPixRef = null;
+  // 5. Portal do Aluno (para quem já comprou)
+  let currentPixRef = null; // Mantido para compatibilidade
 
   async function renderPortalFromToken(token) {
     const res = await fetch(`${API_BASE}/api/portal/${encodeURIComponent(token)}`);
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Token inválido ou não liberado.");
+    if (!res.ok) throw new Error(data.detail || "Token inválido.");
 
     const portal = document.getElementById("portal");
     const title = document.getElementById("portalTitle");
@@ -168,152 +149,49 @@
     const banner = document.getElementById("portalBanner");
     const content = document.getElementById("portalContent");
 
-    if (portal) {
-      portal.classList.remove("hidden");
-      triggerPop(portal);
-      portal.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    if (portal) { portal.classList.remove("hidden"); triggerPop(portal); portal.scrollIntoView({ behavior: "smooth", block: "start" }); }
     if (title) title.textContent = `Portal do Aluno — ${data.curso_titulo}`;
     if (meta) meta.textContent = `Licença ativa para ${data.aluno_nome} · Token: ${token}`;
-    if (banner) {
-      banner.className = "msg ok";
-      banner.textContent = "Acesso validado no servidor. Materiais e aulas liberados abaixo.";
-    }
+    if (banner) { banner.className = "msg ok"; banner.textContent = "Acesso validado no servidor. Materiais e aulas liberados abaixo."; }
     if (content) {
-      const modulosHtml = (data.modulos || [])
-        .map(
-          (m) => `
+      content.innerHTML = (data.modulos || []).map(m => `
           <div class="lesson">
             <h4>${m.titulo}</h4>
             <p>${m.resumo}</p>
-            ${
-              m.arquivo
-                ? `<p><a href="${API_BASE}/materials/${encodeURIComponent(m.arquivo)}" target="_blank" rel="noopener">Abrir material (${m.arquivo}) →</a></p>`
-                : `<p class="hint">Material pendente de envio no servidor.</p>`
-            }
-          </div>`
-        )
-        .join("");
-      content.innerHTML = modulosHtml;
+            ${m.arquivo ? `<p><a href="${API_BASE}/materials/${encodeURIComponent(m.arquivo)}" target="_blank" rel="noopener">Abrir material (${m.arquivo}) →</a></p>` : `<p class="hint">Material pendente.</p>`}
+          </div>
+        `).join("");
       triggerPop(content);
     }
   }
 
-  // 6. Função de verificação do Pix (Substitui a mensagem feia)
-  window.verifyPayment = async function () {
-    if (!currentPixRef) {
-      return setMsg("verifyMsg", "err", "Gere uma cobrança Pix primeiro.");
-    }
-    try {
-      setMsg("verifyMsg", "info", "Consultando status do pagamento no servidor...");
-      
-      // A rota correta do seu main.py novo
-      const res = await fetch(`${API_BASE}/api/pix/status/${encodeURIComponent(currentPixRef)}`);
-      const data = await res.json();
-      
-      if (!res.ok) throw new Error(data.detail || "Erro ao consultar pagamento.");
-
-      if (data.status === "PAID" && data.token) {
-        clearInterval(pixPollTimer);
-        setMsg("verifyMsg", "ok", "Pagamento confirmado! Liberando portal...");
-        await renderPortalFromToken(data.token);
-      } else {
-        // A SUA MENSAGEM PERSONALIZADA AQUI:
-        setMsg("verifyMsg", "info", `Após o pagamento efetuado, envie o comprovante à Analus para a liberação do curso. (Referência: ${currentPixRef})`);
-      }
-    } catch (err) {
-      // Fallback seguro caso o back-end esteja acordando no Render
-      setMsg("verifyMsg", "info", `Após o pagamento efetuado, envie o comprovante à Analus para a liberação do curso. (Referência: ${currentPixRef})`);
-    }
-  };
-
+  // 6. O BOTÃO DE COMPRA AGORA REDIRECIONA PARA A STRIPE
   const checkoutForm = document.getElementById("checkoutForm");
   if (checkoutForm) {
-    checkoutForm.addEventListener("submit", async (e) => {
+    checkoutForm.addEventListener("submit", (e) => {
       e.preventDefault();
+      
+      // Exige o aceite da LGPD
       if (!document.getElementById("b-lgpd")?.checked) {
-        return setMsg("checkoutMsg", "err", "Aceite os termos LGPD para gerar o Pix.");
+        return setMsg("checkoutMsg", "err", "Aceite os termos LGPD para continuar.");
       }
-      const courseName = document.getElementById("checkoutCourseName")?.textContent?.trim() || "Curso ANALUS";
-      const priceRaw = document.getElementById("checkoutCoursePrice")?.textContent || "97";
-      const valor = Number(priceRaw.replace(/[^\d,]/g, "").replace(",", ".")) || 97.0;
 
-      const payload = {
-        nome: document.getElementById("b-nome")?.value?.trim(),
-        email: document.getElementById("b-email")?.value?.trim(),
-        whatsapp: document.getElementById("b-wa")?.value?.trim(),
-        cpf: document.getElementById("b-cpf")?.value?.trim(),
-        curso: courseName,
-        valor,
-      };
-
-      try {
-        setMsg("checkoutMsg", "info", "Gerando QR Code e referência Pix no backend...");
-        const data = await postJson("/api/pix/create", payload);
-        currentPixRef = data.ref;
-
-        const pixArea = document.getElementById("pixArea");
-        if (pixArea) {
-          pixArea.classList.remove("hidden");
-          triggerPop(pixArea);
-        }
-        if (document.getElementById("pixAmount")) {
-          document.getElementById("pixAmount").textContent = `R$ ${valor.toFixed(2).replace(".", ",")}`;
-        }
-        if (document.getElementById("pixRef")) {
-          document.getElementById("pixRef").textContent = data.ref;
-        }
-        if (document.getElementById("pixEmv")) {
-          document.getElementById("pixEmv").textContent = data.emv;
-        }
-        const qrImg = document.querySelector("#pixQr img");
-        if (qrImg && data.qr_data_url) {
-          qrImg.src = data.qr_data_url;
-        }
-
-        setMsg("checkoutMsg", "ok", `Cobrança Pix criada (${data.ref}). Aguardando confirmação.`);
-
-        clearInterval(pixPollTimer);
-        pixPollTimer = setInterval(async () => {
-          try {
-            const stRes = await fetch(`${API_BASE}/api/pix/status/${encodeURIComponent(currentPixRef)}`);
-            const stData = await stRes.json();
-            if (stData.status === "PAID" && stData.token) {
-              clearInterval(pixPollTimer);
-              await renderPortalFromToken(stData.token);
-            }
-          } catch (_) {}
-        }, 4000);
-      } catch (err) {
-        setMsg("checkoutMsg", "err", err.message);
-      }
+      // Redireciona o cliente para o link de pagamento da Stripe
+      setMsg("checkoutMsg", "info", "Redirecionando para o ambiente de pagamento seguro...");
+      
+      // Um pequeno delay para o usuário ver a mensagem antes de sair da página
+      setTimeout(() => {
+        window.location.href = STRIPE_PAYMENT_LINK;
+      }, 800);
     });
   }
 
-  // Rota de simulação (usada pelo botão de demo, caso ele ainda exista)
-  window.forcePaymentAndOpenPortal = async function() {
-    if (!currentPixRef) {
-      return setMsg("verifyMsg", "err", "Gere uma cobrança Pix primeiro.");
-    }
-    try {
-      setMsg("verifyMsg", "info", "Simulando aprovação no backend...");
-      const res = await fetch(`${API_BASE}/api/pix/confirm/${encodeURIComponent(currentPixRef)}`, {
-        method: 'POST'
-      });
-      const data = await res.json();
-      
-      if (res.ok && data.status === "PAID") {
-        setMsg("verifyMsg", "ok", "Pagamento aprovado na simulação! Abrindo portal...");
-        await renderPortalFromToken(data.token);
-      } else {
-        throw new Error(data.detail || "Erro ao simular pagamento.");
-      }
-    } catch (err) {
-      setMsg("verifyMsg", "err", err.message);
-    }
+  // 7. Função de verificação (Caso alguém tente usar a página antiga)
+  window.verifyPayment = async function () {
+    setMsg("verifyMsg", "info", "As compras agora são processadas via Stripe. Verifique seu e-mail para receber o acesso.");
   };
 
-  // 7. Inventário de materiais
+  // 8. Inventário de materiais
   async function loadMaterialsInventory() {
     const container = document.getElementById("materials");
     if (!container) return;
@@ -322,17 +200,16 @@
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.items) && data.items.length > 0) {
-        container.innerHTML = data.items
-          .map((item) => {
-            const statusTag = item.available
-              ? `<a href="${API_BASE}/materials/${encodeURIComponent(item.filename)}" target="_blank" rel="noopener">${item.title} (${item.filename})</a>`
-              : `<span>${item.title} — <em>pendente de upload (${item.filename})</em></span>`;
-            return `<div>${statusTag}</div>`;
-          })
-          .join("");
+        container.innerHTML = data.items.map(item => `
+          <div>${item.available 
+            ? `<a href="${API_BASE}/materials/${encodeURIComponent(item.filename)}" target="_blank" rel="noopener">${item.title} (${item.filename})</a>`
+            : `<span>${item.title} — <em>pendente de upload</em></span>`}
+          </div>
+        `).join("");
       }
     } catch (_) {}
   }
-
   loadMaterialsInventory();
+
 })();
+
