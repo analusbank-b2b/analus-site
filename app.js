@@ -3,9 +3,6 @@
 (function () {
   // Força o JavaScript a usar o mesmo endereço onde o site está hospedado
   const API_BASE = window.location.origin;
-  
-  // O SEU LINK DA STRIPE AQUI
-  const STRIPE_PAYMENT_LINK = "https://buy.stripe.com/7sY14f1Q80Jx8EP3in87K01";
 
   // 1. Injeta animações sutis de clique e transição
   const style = document.createElement("style");
@@ -76,7 +73,82 @@
     return data;
   }
 
-  // 2. Formulário de contratação
+  // 2. Funções do Modal de Checkout (WyzeCash)
+  window.abrirModalCheckout = function() {
+    const modal = document.getElementById('checkoutModal');
+    if (modal) {
+      modal.style.display = 'flex';
+      document.getElementById('modalStepForm').style.display = 'block';
+      document.getElementById('modalStepQrCode').style.display = 'none';
+      document.getElementById('checkoutMsg').textContent = '';
+    }
+  };
+
+  window.fecharModalCheckout = function() {
+    const modal = document.getElementById('checkoutModal');
+    if (modal) modal.style.display = 'none';
+  };
+
+  window.copiarPix = function() {
+    const textarea = document.getElementById('txtCopiaECola');
+    if (textarea) {
+      textarea.select();
+      document.execCommand('copy');
+      alert('Código Pix copiado!');
+    }
+  };
+
+  // 3. Lógica de envio do formulário do modal
+  const wyzeForm = document.getElementById('wyzeCheckoutForm');
+  if (wyzeForm) {
+    wyzeForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      
+      const btn = document.getElementById('btnPagar');
+      const msg = document.getElementById('checkoutMsg');
+
+      if (!document.getElementById('b-lgpd')?.checked) {
+        msg.style.color = '#d9534f';
+        msg.textContent = 'Você precisa aceitar os termos de LGPD.';
+        return;
+      }
+
+      btn.textContent = 'Processando...';
+      btn.disabled = true;
+      msg.textContent = '';
+
+      const payload = {
+        nome: document.getElementById('b-nome').value.trim(),
+        email: document.getElementById('b-email').value.trim(),
+        whatsapp: document.getElementById('b-wa').value.trim(),
+        cpf: document.getElementById('b-cpf').value.trim(),
+        curso: "Comunicação que Fecha",
+        valor: 97.00
+      };
+
+      try {
+        const data = await postJson('/api/wyzecash/create', payload);
+
+        if (data.qr_code) {
+          document.getElementById('imgQrCode').src = data.qr_code;
+          document.getElementById('txtCopiaECola').value = data.copy_paste || '';
+          document.getElementById('modalStepForm').style.display = 'none';
+          document.getElementById('modalStepQrCode').style.display = 'block';
+        } else if (data.checkout_url) {
+          window.location.href = data.checkout_url;
+        } else {
+          throw new Error('QR Code não retornado pelo servidor.');
+        }
+      } catch (err) {
+        msg.style.color = '#d9534f';
+        msg.textContent = err.message;
+        btn.textContent = 'Gerar Pagamento Seguro (Pix)';
+        btn.disabled = false;
+      }
+    });
+  }
+
+  // 4. Formulário de contratação (Coordenação)
   const contractForm = document.getElementById("contractForm");
   if (contractForm) {
     contractForm.addEventListener("submit", async (e) => {
@@ -101,7 +173,7 @@
     });
   }
 
-  // 3. Newsletter
+  // 5. Newsletter
   const newsForm = document.getElementById("newsForm");
   if (newsForm) {
     newsForm.addEventListener("submit", async (e) => {
@@ -121,7 +193,7 @@
     });
   }
 
-  // 4. B2B
+  // 6. B2B
   window.requestB2B = async function () {
     const b2bSection = document.getElementById("treinamento-b2b");
     const inputs = b2bSection ? Array.from(b2bSection.querySelectorAll("input, select, textarea")) : [];
@@ -135,60 +207,30 @@
     }
   };
 
-  // 5. Portal do Aluno (para quem já comprou)
-  let currentPixRef = null; // Mantido para compatibilidade
-
-  async function renderPortalFromToken(token) {
-    const res = await fetch(`${API_BASE}/api/portal/${encodeURIComponent(token)}`);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Token inválido.");
-
-    const portal = document.getElementById("portal");
-    const title = document.getElementById("portalTitle");
-    const meta = document.getElementById("portalMeta");
-    const banner = document.getElementById("portalBanner");
-    const content = document.getElementById("portalContent");
-
-    if (portal) { portal.classList.remove("hidden"); triggerPop(portal); portal.scrollIntoView({ behavior: "smooth", block: "start" }); }
-    if (title) title.textContent = `Portal do Aluno — ${data.curso_titulo}`;
-    if (meta) meta.textContent = `Licença ativa para ${data.aluno_nome} · Token: ${token}`;
-    if (banner) { banner.className = "msg ok"; banner.textContent = "Acesso validado no servidor. Materiais e aulas liberados abaixo."; }
-    if (content) {
-      content.innerHTML = (data.modulos || []).map(m => `
-          <div class="lesson">
-            <h4>${m.titulo}</h4>
-            <p>${m.resumo}</p>
-            ${m.arquivo ? `<p><a href="${API_BASE}/materials/${encodeURIComponent(m.arquivo)}" target="_blank" rel="noopener">Abrir material (${m.arquivo}) →</a></p>` : `<p class="hint">Material pendente.</p>`}
-          </div>
-        `).join("");
-      triggerPop(content);
+  // 7. Portal do Aluno
+  window.liberarAcesso = async function () {
+    const digits = document.getElementById('portalDigits').value.trim();
+    const msg = document.getElementById('portalMsg');
+    
+    if (digits.length !== 4) {
+      msg.style.color = '#d9534f';
+      msg.textContent = 'Digite os 4 últimos números do celular.';
+      return;
     }
-  }
 
-  // 6. O BOTÃO DE COMPRA AGORA REDIRECIONA PARA A STRIPE
-  const checkoutForm = document.getElementById("checkoutForm");
-  if (checkoutForm) {
-    checkoutForm.addEventListener("submit", (e) => {
-      e.preventDefault();
+    msg.style.color = '#8bb8d4';
+    msg.textContent = 'Verificando...';
+
+    try {
+      const data = await postJson('/api/portal/access', { last_digits: digits });
       
-      // Exige o aceite da LGPD
-      if (!document.getElementById("b-lgpd")?.checked) {
-        return setMsg("checkoutMsg", "err", "Aceite os termos LGPD para continuar.");
-      }
-
-      // Redireciona o cliente para o link de pagamento da Stripe
-      setMsg("checkoutMsg", "info", "Redirecionando para o ambiente de pagamento seguro...");
+      document.getElementById('login4Digits').style.display = 'none';
+      document.getElementById('portalContent').style.display = 'block';
       
-      // Um pequeno delay para o usuário ver a mensagem antes de sair da página
-      setTimeout(() => {
-        window.location.href = STRIPE_PAYMENT_LINK;
-      }, 800);
-    });
-  }
-
-  // 7. Função de verificação (Caso alguém tente usar a página antiga)
-  window.verifyPayment = async function () {
-    setMsg("verifyMsg", "info", "As compras agora são processadas via Stripe. Verifique seu e-mail para receber o acesso.");
+    } catch (err) {
+      msg.style.color = '#d9534f';
+      msg.textContent = err.message;
+    }
   };
 
   // 8. Inventário de materiais
@@ -212,4 +254,3 @@
   loadMaterialsInventory();
 
 })();
-
