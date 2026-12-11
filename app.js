@@ -1,10 +1,17 @@
 "use strict";
 
 (function () {
-  // Força o JavaScript a usar o mesmo endereço onde o site está hospedado
   const API_BASE = window.location.origin;
 
-  // 1. Injeta animações sutis de clique e transição
+  // ==========================================
+  // 1. Variáveis de Controle do Checkout
+  // ==========================================
+  let cursoSelecionado = "Comunicação que Fecha";
+  let valorSelecionado = 97.00;
+
+  // ==========================================
+  // 2. Estilos e Animações (Ripple e Pop)
+  // ==========================================
   const style = document.createElement("style");
   style.textContent = `
     .analus-ripple-host { position: relative; overflow: hidden; }
@@ -73,8 +80,19 @@
     return data;
   }
 
-  // 2. Funções do Modal de Checkout (WyzeCash)
-  window.abrirModalCheckout = function() {
+  // ==========================================
+  // 3. Funções do Modal de Checkout
+  // ==========================================
+  window.abrirModalCheckout = function(elemento) {
+    // Tenta extrair os dados do botão clicado
+    if (elemento && elemento.getAttribute) {
+      const courseAttr = elemento.getAttribute('data-course');
+      const priceAttr = elemento.getAttribute('data-price');
+      
+      if (courseAttr) cursoSelecionado = courseAttr;
+      if (priceAttr) valorSelecionado = parseFloat(priceAttr);
+    }
+
     const modal = document.getElementById('checkoutModal');
     if (modal) {
       modal.style.display = 'flex';
@@ -98,7 +116,9 @@
     }
   };
 
-  // 3. Lógica de envio do formulário do modal
+  // ==========================================
+  // 4. Envio do Formulário de Checkout
+  // ==========================================
   const wyzeForm = document.getElementById('wyzeCheckoutForm');
   if (wyzeForm) {
     wyzeForm.addEventListener('submit', async (e) => {
@@ -122,8 +142,8 @@
         email: document.getElementById('b-email').value.trim(),
         whatsapp: document.getElementById('b-wa').value.trim(),
         cpf: document.getElementById('b-cpf').value.trim(),
-        curso: "Comunicação que Fecha",
-        valor: 97.00
+        curso: cursoSelecionado, 
+        valor: valorSelecionado
       };
 
       try {
@@ -148,7 +168,9 @@
     });
   }
 
-  // 4. Formulário de contratação (Coordenação)
+  // ==========================================
+  // 5. Formulário de Contratação (Coordenação)
+  // ==========================================
   const contractForm = document.getElementById("contractForm");
   if (contractForm) {
     contractForm.addEventListener("submit", async (e) => {
@@ -173,7 +195,9 @@
     });
   }
 
-  // 5. Newsletter
+  // ==========================================
+  // 6. Newsletter
+  // ==========================================
   const newsForm = document.getElementById("newsForm");
   if (newsForm) {
     newsForm.addEventListener("submit", async (e) => {
@@ -193,7 +217,9 @@
     });
   }
 
-  // 6. B2B
+  // ==========================================
+  // 7. B2B
+  // ==========================================
   window.requestB2B = async function () {
     const b2bSection = document.getElementById("treinamento-b2b");
     const inputs = b2bSection ? Array.from(b2bSection.querySelectorAll("input, select, textarea")) : [];
@@ -207,7 +233,9 @@
     }
   };
 
-  // 7. Portal do Aluno
+  // ==========================================
+  // 8. Portal do Aluno
+  // ==========================================
   window.liberarAcesso = async function () {
     const digits = document.getElementById('portalDigits').value.trim();
     const msg = document.getElementById('portalMsg');
@@ -233,24 +261,5 @@
     }
   };
 
-  // 8. Inventário de materiais
-  async function loadMaterialsInventory() {
-    const container = document.getElementById("materials");
-    if (!container) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/materials`);
-      if (!res.ok) return;
-      const data = await res.json();
-      if (Array.isArray(data.items) && data.items.length > 0) {
-        container.innerHTML = data.items.map(item => `
-          <div>${item.available 
-            ? `<a href="${API_BASE}/materials/${encodeURIComponent(item.filename)}" target="_blank" rel="noopener">${item.title} (${item.filename})</a>`
-            : `<span>${item.title} — <em>pendente de upload</em></span>`}
-          </div>
-        `).join("");
-      }
-    } catch (_) {}
-  }
-  loadMaterialsInventory();
-
 })();
+
