@@ -84,6 +84,15 @@ COURSES_CATALOG: list[dict[str, Any]] = [
             {"titulo": "Módulo 01 — Governança, Repasses e Fluxo Operacional", "resumo": "Estruturação de operações comerciais, controle documental e conformidade.", "arquivo": "curso-coordenacao-comercial.pdf"},
         ],
     },
+    {
+        "slug": "comunicacao-que-fecha", 
+        "title": "Comunicação que Fecha", 
+        "aliases": ["comunicacao que fecha", "comunicação que fecha", "comunicacao", "comunicação"],
+        "pdf_filename": "curso-comunicacao-que-fecha.pdf",
+        "modules": [
+            {"titulo": "Módulo 01 — Técnicas de Fechamento", "resumo": "Gatilhos mentais e contorno de objeções.", "arquivo": "curso-comunicacao-que-fecha.pdf"},
+        ],
+    },
 ]
 
 # ===========================================================================
@@ -195,22 +204,25 @@ def create_wyze_payment(payload: WyzeCheckoutIn):
         raise HTTPException(status_code=500, detail="WyzeCash não configurado no servidor.")
     
     try:
-        # Usa o SDK oficial para criar a cobrança
+        # 1. Gera a referência ANTES de chamar a API
+        tx_ref = f"ANALUS{secrets.token_hex(4).upper()}"
+
+        # 2. Cria a cobrança no WyzeCash
         cobranca = wyzecash.payments.create(
             amount=int(payload.valor * 100), # Valor em centavos
             description=f"ANALUS - {payload.curso}",
+            reference=tx_ref, 
+            metadata={"ref": tx_ref} 
         )
         
-        # O SDK retorna o código Copia e Cola e, possivelmente, a imagem do QR Code
         copia_e_cola = cobranca.get("copyPaste")
         qr_code_base64 = cobranca.get("qrCodeImage")
 
         if not copia_e_cola:
             raise HTTPException(status_code=500, detail="WyzeCash não retornou o código Pix.")
 
-        # Salva o pedido no banco
+        # 3. Salva o pedido no banco de dados com status PENDING
         course = resolve_course(payload.curso)
-        tx_ref = f"ANALUS{secrets.token_hex(4).upper()}"
         now_iso = datetime.now(timezone.utc).isoformat()
         
         with get_db() as conn:
@@ -221,7 +233,7 @@ def create_wyze_payment(payload: WyzeCheckoutIn):
                     (tx_ref, payload.nome, payload.email, payload.whatsapp, payload.cpf, course["slug"], course["title"], course["pdf_filename"], payload.valor, now_iso)
                 )
         
-        # Retorna para o frontend
+        # 4. Retorna o Pix para o app.js
         return {
             "ref": tx_ref,
             "qr_code": qr_code_base64, 
@@ -237,20 +249,22 @@ def create_wyze_payment(payload: WyzeCheckoutIn):
 async def wyzecash_webhook(request: Request):
     payload = await request.body()
     
-    # Valida a assinatura do webhook (segurança)
+    # Validação de segurança do Webhook
     if WYZECASH_WEBHOOK_SECRET:
         try:
-            evento = verify_webhook(payload, request.headers.get("x-bukio-signature"), WYZECASH_WEBHOOK_SECRET)
+            # Verifica o cabeçalho novo (x-wyzecash-signature) ou antigo (x-bukio-signature)
+            assinatura = request.headers.get("x-wyzecash-signature") or request.headers.get("x-bukio-signature")
+            evento = verify_webhook(payload, assinatura, WYZECASH_WEBHOOK_SECRET)
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Assinatura inválida: {str(e)}")
     else:
-        # Fallback para quando não há segredo configurado (apenas para testes)
+        # Fallback para testes (quando o segredo não está configurado)
         try:
             evento = json.loads(payload.decode("utf-8"))
         except Exception:
             raise HTTPException(status_code=400, detail="Payload inválido.")
 
-    # Evento de pagamento confirmado
+    # Processa o evento de pagamento aprovado
     if evento.get("event") == "payment.paid":
         ref = evento.get("data", {}).get("metadata", {}).get("ref") or evento.get("data", {}).get("reference")
         
@@ -262,10 +276,12 @@ async def wyzecash_webhook(request: Request):
                     cur.execute("SELECT * FROM orders WHERE ref = %s", (ref,))
                     row = cur.fetchone()
                     
+                    # Se o pedido existe e ainda não foi marcado como PAGO
                     if row and row["status"] != "PAID":
                         token = f"ANL-{secrets.token_hex(8).upper()}"
                         pdf_path = MATERIALS_DIR / row["pdf_filename"]
                         
+                        # Tenta enviar o e-mail
                         email_status, _, _ = send_course_pdf_email(
                             recipient_email=row["email"],
                             student_name=row["nome"],
@@ -275,12 +291,14 @@ async def wyzecash_webhook(request: Request):
                             ref_id=ref
                         )
                         
+                        # Atualiza o banco com o status do pagamento e do envio do e-mail
                         cur.execute(
                             """UPDATE orders SET status = 'PAID', token = %s, email_status = %s, paid_at = %s WHERE ref = %s""",
                             (token, email_status, now_iso, ref)
                         )
                         print(f"Pagamento confirmado para {ref}. E-mail enviado com status: {email_status}")
 
+    # Sempre retorna 200 OK para a WyzeCash parar de tentar enviar o evento
     return {"status": "success"}
 
 @app.post("/api/portal/access")
@@ -295,6 +313,38 @@ def validate_portal_access(payload: PortalAccessIn):
         
     return {"status": "success", "message": "Acesso liberado", "token": row["token"]}
 
+# ===========================================================================
+# 6. ROTAS DE FORMULÁRIOS (Contratos, Newsletter, B2B)
+# ===========================================================================
+@app.post("/api/contracts")
+async def create_contract(request: Request):
+    try:
+        payload = await request.json()
+        protocolo = f"CTR-{secrets.token_hex(3).upper()}"
+        print(f"Nova solicitação de contrato: {protocolo} - {payload}")
+        return {"status": "success", "protocolo": protocolo}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/newsletter")
+async def subscribe_newsletter(request: Request):
+    try:
+        payload = await request.json()
+        print(f"Novo inscrito na newsletter: {payload.get('email')}")
+        return {"status": "success", "message": "Cadastro confirmado. Obrigado!"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/b2b")
+async def request_b2b(request: Request):
+    try:
+        payload = await request.json()
+        protocolo = f"B2B-{secrets.token_hex(3).upper()}"
+        print(f"Nova demanda B2B: {protocolo} - {payload}")
+        return {"status": "success", "protocolo": protocolo}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/materials/{filename}")
 def download_material(filename: str) -> FileResponse:
     safe_name = Path(filename).name
@@ -306,5 +356,3 @@ def download_material(filename: str) -> FileResponse:
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="PDF do curso não encontrado.")
     return FileResponse(path=target, media_type="application/pdf", filename=safe_name)
-
-    
