@@ -3697,7 +3697,6 @@ function renderCoordTabs(){
     '<h4>Níveis e valores — a partir de</h4><div class="price-cards">' +
     LEVELS.map((l,i) => '<div class="price-card' + (i===1 ? " featured" : "") + '"><strong>' + l.preco + '</strong><span>' + l.nome + '</span></div>').join("") + '</div>' +
     '<p><strong>Como ler os valores:</strong> ' + c.nivel + '</p>' +
-    '<p>Taxas oficiais — cartório, emolumentos, ITBI, DARE/DARF — são <strong>pagas à parte</strong>. Os valores são <strong>“a partir de”</strong> e podem aumentar conforme a complexidade do caso. <strong>Tudo é detalhado em contrato</strong>, antes de qualquer pagamento.</p>' +
     '<div class="cta-row"><button class="btn btn-gold" type="button" onclick="prefillContract(\'' + coordActive + '\')">Solicitar triagem / Contratar — ' + coordActive + '</button>' +
     '<a class="btn btn-wa" href="' + wa + '" target="_blank" rel="noopener">WhatsApp</a></div></div>';
 }
