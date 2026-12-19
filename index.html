@@ -3945,7 +3945,7 @@ document.getElementById("checkoutForm").addEventListener("submit", async functio
     const ref = makeRef(c.id), emv = pixEmv(c.price, ref);
     currentOrder = {nome, email, whatsapp, cpf, courseId: c.id, courseTitle: c.title, price: c.price, ref, gateway: false};
     saveLocal("analus_pedidos", currentOrder);
-    renderPix(currentOrder, emv, qrFromText(emv), "Gateway indisponível no momento. Este Pix é manual: após pagar, envie o comprovante à ANALUS pelo WhatsApp para validação e liberação do acesso.");
+    renderPix(currentOrder, emv, qrFromText(emv), "confirme o pagamento diretamente conosco e receba o produto automaticamente, clique na aba do WhatsApp.");
     const old = document.getElementById("pixManualNotice"); if(old) old.remove();
     const n = document.createElement("div"); n.id = "pixManualNotice"; n.className = "panel mt";
     n.innerHTML = '<p><strong>Próximo passo:</strong> depois de pagar, envie o comprovante pelo WhatsApp.</p>';
