@@ -1,5 +1,6 @@
 """
 ANALUS — RecargaPay (Pix estático) + Confirmação via WhatsApp + Entrega automática.
+Versão 8.0.0
 """
 from __future__ import annotations
 
@@ -321,11 +322,6 @@ def admin_confirm_recargapay(
     return mark_paid(p.ref, "recargapay_manual")
 
 
-# ---------------------------------------------------------------------------
-# Webhook de entrada do WhatsApp (Meta): cliente confirma a compra.
-# Configure na Meta: URL {SITE_URL}/api/whatsapp/webhook
-# Verify token = WHATSAPP_VERIFY_TOKEN. Assine o campo "messages".
-# ---------------------------------------------------------------------------
 @app.get("/api/whatsapp/webhook")
 def whatsapp_verify(
     hub_mode: str = Query(default="", alias="hub.mode"),
@@ -433,3 +429,4 @@ async def request_b2b(request: Request):
     protocolo = f"B2B-{secrets.token_hex(3).upper()}"
     log.info("B2B %s: %s", protocolo, payload)
     return {"status": "success", "protocolo": protocolo}
+
