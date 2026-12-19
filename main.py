@@ -1,44 +1,61 @@
+"""
+ANALUS — Entrega automática do produto no WhatsApp após pagamento Pix.
+"""
 from __future__ import annotations
 
-import os
-from dotenv import load_dotenv
-load_dotenv()
-
-import base64
-import hashlib
-import hmac
-import io
 import json
+import logging
+import os
+import re
 import secrets
 import smtplib
+import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
-from typing import Any, Literal
+
+from dotenv import load_dotenv
+load_dotenv()
 
 import psycopg2
 import psycopg2.extras
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, EmailStr, Field
 
-# SDK Oficial do WyzeCash
-from wyzecash import WyzeCash, WyzeCashError, verify_webhook
+try:
+    from wyzecash import WyzeCash, WyzeCashError, verify_webhook
+except Exception:
+    WyzeCash = None
+    WyzeCashError = Exception
+    verify_webhook = None
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("analus")
 
 # ===========================================================================
 # 1. CONFIGURAÇÕES
 # ===========================================================================
 BASE_DIR = Path(__file__).resolve().parent
 MATERIALS_DIR = BASE_DIR / "materials"
-DATABASE_URL = os.getenv("DATABASE_URL", "")
+MATERIALS_DIR.mkdir(parents=True, exist_ok=True)
 
-# WyzeCash
+DATABASE_URL = os.getenv("DATABASE_URL", "")
 WYZECASH_API_KEY = os.getenv("WYZECASH_API_KEY", "")
 WYZECASH_WEBHOOK_SECRET = os.getenv("WYZECASH_WEBHOOK_SECRET", "")
 
-# E-mail (SMTP)
+# WhatsApp — API oficial da Meta
+WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
+WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
+WHATSAPP_TEMPLATE_NAME = os.getenv("WHATSAPP_TEMPLATE_NAME", "")
+WHATSAPP_TEMPLATE_LANG = os.getenv("WHATSAPP_TEMPLATE_LANG", "pt_BR")
+
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
+SITE_URL = os.getenv("SITE_URL", "").rstrip("/")
+
 SMTP_HOST = os.getenv("SMTP_HOST", "")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USER = os.getenv("SMTP_USER", "")
@@ -46,69 +63,39 @@ SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_FROM = os.getenv("SMTP_FROM", "contato@analus.com.br")
 SMTP_TLS = os.getenv("SMTP_TLS", "true").lower() == "true"
 
-HTML_ENTRY = BASE_DIR / "index.html"
-MATERIALS_DIR.mkdir(parents=True, exist_ok=True)
+wyzecash = WyzeCash(WYZECASH_API_KEY) if (WYZECASH_API_KEY and WyzeCash) else None
 
-# Inicializa o cliente do WyzeCash (usando o SDK oficial)
-if WYZECASH_API_KEY:
-    wyzecash = WyzeCash(WYZECASH_API_KEY)
-else:
-    wyzecash = None
+COURSES = {
+    "oratoria": {"title": "Oratória Estratégica", "amount_cents": 3233, "pdf": "curso-oratoria.pdf"},
+    "vendas-consultivas": {"title": "Vendas Consultivas", "amount_cents": 3233, "pdf": "curso-vendas-consultivas.pdf"},
+    "ia-aplicada": {"title": "IA Aplicada", "amount_cents": 3233, "pdf": "curso-ia-aplicada.pdf"},
+    "comunicacao-que-fecha": {"title": "Comunicação que Fecha", "amount_cents": 9700, "pdf": "curso-comunicacao-que-fecha.pdf"},
+}
 
-COURSES_CATALOG: list[dict[str, Any]] = [
-    {
-        "slug": "oratoria", "title": "Oratória Estratégica", "aliases": ["oratoria", "oratória", "oratória estratégica"],
-        "pdf_filename": "curso-oratoria.pdf",
-        "modules": [
-            {"titulo": "Módulo 01 — Estrutura de Argumentação e Presença", "resumo": "Domínio de abertura, tese central, pausas intencionais e controle vocal.", "arquivo": "curso-oratoria.pdf"},
-        ],
-    },
-    {
-        "slug": "vendas-consultivas", "title": "Vendas Consultivas", "aliases": ["vendas consultivas", "vendas", "consultiva"],
-        "pdf_filename": "curso-vendas-consultivas.pdf",
-        "modules": [
-            {"titulo": "Módulo 01 — Diagnóstico de Cenário e SPIN Aplicado", "resumo": "Mapeamento de dor, impacto financeiro e condução de negociações de valor.", "arquivo": "curso-vendas-consultivas.pdf"},
-        ],
-    },
-    {
-        "slug": "ia-aplicada", "title": "IA Aplicada", "aliases": ["ia aplicada", "ia", "inteligencia artificial", "inteligência artificial"],
-        "pdf_filename": "curso-ia-aplicada.pdf",
-        "modules": [
-            {"titulo": "Módulo 01 — Engenharia de Prompts e Fluxos Práticos", "resumo": "Padronização de instruções, análise de dados e automação de rotinas.", "arquivo": "curso-ia-aplicada.pdf"},
-        ],
-    },
-    {
-        "slug": "coordenacao-comercial", "title": "Coordenação Comercial de Ativos", "aliases": ["coordenacao comercial", "coordenação comercial", "ativos", "trilateral"],
-        "pdf_filename": "curso-coordenacao-comercial.pdf",
-        "modules": [
-            {"titulo": "Módulo 01 — Governança, Repasses e Fluxo Operacional", "resumo": "Estruturação de operações comerciais, controle documental e conformidade.", "arquivo": "curso-coordenacao-comercial.pdf"},
-        ],
-    },
-    {
-        "slug": "comunicacao-que-fecha", 
-        "title": "Comunicação que Fecha", 
-        "aliases": ["comunicacao que fecha", "comunicação que fecha", "comunicacao", "comunicação"],
-        "pdf_filename": "curso-comunicacao-que-fecha.pdf",
-        "modules": [
-            {"titulo": "Módulo 01 — Técnicas de Fechamento", "resumo": "Gatilhos mentais e contorno de objeções.", "arquivo": "curso-comunicacao-que-fecha.pdf"},
-        ],
-    },
-]
+
+def resolve_course(slug: str) -> dict:
+    course = COURSES.get((slug or "").strip().lower())
+    if not course:
+        raise HTTPException(400, "Curso inválido. Use: " + ", ".join(COURSES))
+    return course
+
+
+def normalize_whatsapp(raw: str) -> str:
+    digits = re.sub(r"\D", "", raw or "")
+    if digits.startswith("0"):
+        digits = digits.lstrip("0")
+    if len(digits) in (10, 11):
+        digits = "55" + digits
+    return digits
+
 
 # ===========================================================================
-# 2. BANCO DE DADOS (SUPABASE / POSTGRESQL)
+# 2. BANCO DE DADOS
 # ===========================================================================
-def resolve_course(course_input: str) -> dict[str, Any]:
-    normalized = (course_input or "").strip().lower()
-    for course in COURSES_CATALOG:
-        if normalized == course["slug"] or normalized == course["title"].lower() or any(alias in normalized for alias in course["aliases"]):
-            return course
-    return COURSES_CATALOG[0]
-
 @contextmanager
 def get_db():
     if not DATABASE_URL:
-        raise HTTPException(status_code=500, detail="Banco de dados não configurado.")
+        raise HTTPException(500, "Banco de dados não configurado.")
     conn = psycopg2.connect(DATABASE_URL, connect_timeout=10)
     conn.autocommit = True
     try:
@@ -116,243 +103,450 @@ def get_db():
     finally:
         conn.close()
 
+
 def init_db() -> None:
     if not DATABASE_URL:
-        print("ERRO CRÍTICO: DATABASE_URL não configurada.")
+        log.error("DATABASE_URL não configurada.")
         return
+    with get_db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS orders (
+                id SERIAL PRIMARY KEY,
+                ref TEXT UNIQUE NOT NULL,
+                nome TEXT NOT NULL,
+                email TEXT NOT NULL,
+                whatsapp TEXT NOT NULL,
+                cpf TEXT,
+                curso_slug TEXT NOT NULL,
+                curso_titulo TEXT NOT NULL,
+                pdf_filename TEXT NOT NULL,
+                valor_cents INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                payment_method TEXT,
+                whatsapp_confirmed_at TEXT,
+                token TEXT UNIQUE,
+                whatsapp_status TEXT NOT NULL DEFAULT 'PENDING',
+                email_status TEXT NOT NULL DEFAULT 'PENDING',
+                delivery_error TEXT,
+                created_at TEXT NOT NULL,
+                paid_at TEXT,
+                delivered_at TEXT
+            )
+            """
+        )
+    log.info("Banco de dados inicializado.")
+
+
+def fetch_order(cur, ref: str):
+    cur.execute("SELECT * FROM orders WHERE ref=%s", (ref,))
+    return cur.fetchone()
+
+
+# ===========================================================================
+# 3. ENTREGA — WhatsApp e e-mail
+# ===========================================================================
+def protected_link(row) -> str:
+    base = SITE_URL or ""
+    return f"{base}/materials/{row['pdf_filename']}?token={row['token']}"
+
+
+def send_whatsapp_product(row) -> tuple[str, str | None]:
+    if not (WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID):
+        return "NOT_CONFIGURED", "WHATSAPP_TOKEN/WHATSAPP_PHONE_NUMBER_ID ausentes"
+    to = normalize_whatsapp(row["whatsapp"])
+    link = protected_link(row)
+    if WHATSAPP_TEMPLATE_NAME:
+        payload = {
+            "messaging_product": "whatsapp",
+            "to": to,
+            "type": "template",
+            "template": {
+                "name": WHATSAPP_TEMPLATE_NAME,
+                "language": {"code": WHATSAPP_TEMPLATE_LANG},
+                "components": [{
+                    "type": "body",
+                    "parameters": [
+                        {"type": "text", "text": row["nome"]},
+                        {"type": "text", "text": row["curso_titulo"]},
+                        {"type": "text", "text": link},
+                    ],
+                }],
+            },
+        }
+    else:
+        text = (
+            f"Olá, {row['nome']}! Pagamento confirmado. 🎉\n\n"
+            f"Seu produto ANALUS — {row['curso_titulo']} — está aqui:\n{link}\n\n"
+            f"Guarde este link: ele é pessoal. Pedido {row['ref']}.\n"
+            "Qualquer dúvida, responda por aqui. Equipe ANALUS"
+        )
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "text",
+            "text": {"preview_url": False, "body": text},
+        }
+    url = f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_NUMBER_ID}/messages"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
     try:
-        with get_db() as conn:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS orders (
-                        id SERIAL PRIMARY KEY, ref TEXT UNIQUE NOT NULL,
-                        nome TEXT NOT NULL, email TEXT NOT NULL, whatsapp TEXT, cpf TEXT,
-                        curso_slug TEXT NOT NULL, curso_titulo TEXT NOT NULL, pdf_filename TEXT NOT NULL,
-                        valor REAL NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING',
-                        token TEXT UNIQUE, email_status TEXT NOT NULL DEFAULT 'PENDING', 
-                        created_at TEXT NOT NULL, paid_at TEXT
-                    );
-                """)
-        print("Banco de dados inicializado com sucesso.")
-    except Exception as e:
-        print(f"AVISO: Erro no banco de dados na inicialização: {e}")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = resp.read().decode("utf-8", "replace")
+            if resp.status >= 300:
+                return "FAILED", f"Meta {resp.status}: {body[:300]}"
+        return "SENT", None
+    except Exception as exc:
+        detail = getattr(exc, "read", None)
+        msg = str(exc)
+        if callable(detail):
+            try:
+                msg += " " + detail().decode("utf-8", "replace")[:300]
+            except Exception:
+                pass
+        return "FAILED", msg
 
-# ===========================================================================
-# 3. E-MAIL
-# ===========================================================================
-def send_course_pdf_email(recipient_email: str, student_name: str, course_title: str, pdf_path: Path, access_token: str, ref_id: str) -> tuple[str, str, str | None]:
-    subject = f"ANALUS — Seu material em PDF: {course_title} ({ref_id})"
-    body = f"Olá, {student_name},\n\nSeu pagamento para o curso '{course_title}' foi confirmado.\nSeu token de acesso ao Portal do Aluno: {access_token}\n\nAtenciosamente,\nEquipe ANALUS"
-    
+
+def send_pdf_email(row) -> tuple[str, str | None]:
+    pdf_path = MATERIALS_DIR / row["pdf_filename"]
     if not pdf_path.exists():
-        return ("FAILED", "missing_file", f"PDF não encontrado: {pdf_path}")
+        return "FAILED", f"PDF não encontrado: {pdf_path.name}"
+    if not (SMTP_HOST and SMTP_USER and SMTP_PASSWORD):
+        return "QUEUED_LOCAL", "SMTP não configurado"
+    msg = EmailMessage()
+    msg["From"] = SMTP_FROM
+    msg["To"] = row["email"]
+    msg["Subject"] = f"ANALUS — Seu material: {row['curso_titulo']} ({row['ref']})"
+    msg.set_content(
+        f"Olá, {row['nome']},\n\nPagamento confirmado. Seu material está em anexo.\n"
+        f"Link protegido: {protected_link(row)}\n\nEquipe ANALUS"
+    )
+    msg.add_attachment(
+        pdf_path.read_bytes(), maintype="application", subtype="pdf", filename=pdf_path.name
+    )
+    try:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
+            if SMTP_TLS:
+                server.starttls()
+            server.login(SMTP_USER, SMTP_PASSWORD)
+            server.send_message(msg)
+        return "SENT", None
+    except Exception as exc:
+        log.exception("Falha no e-mail de %s", row["ref"])
+        return "FAILED", str(exc)
 
-    if SMTP_HOST and SMTP_USER and SMTP_PASSWORD:
-        try:
-            msg = EmailMessage()
-            msg["From"] = SMTP_FROM
-            msg["To"] = recipient_email
-            msg["Subject"] = subject
-            msg.set_content(body)
-            msg.add_attachment(pdf_path.read_bytes(), maintype="application", subtype="pdf", filename=pdf_path.name)
-            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
-                if SMTP_TLS: server.starttls()
-                server.login(SMTP_USER, SMTP_PASSWORD)
-                server.send_message(msg)
-            return ("SENT", "smtp", None)
-        except Exception as exc:
-            return ("FAILED", "smtp", str(exc))
-    return ("QUEUED_LOCAL", "local_outbox", None)
+
+def deliver_if_ready(ref: str) -> dict:
+    with get_db() as conn, conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
+        cur.execute("SELECT * FROM orders WHERE ref=%s FOR UPDATE", (ref,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Pedido não encontrado.")
+        if row["status"] == "DELIVERED":
+            return {"ref": ref, "status": "DELIVERED", "already_delivered": True}
+        if row["status"] != "PAID":
+            return {"ref": ref, "status": row["status"], "waiting": "pagamento"}
+        if not row["whatsapp_confirmed_at"]:
+            return {"ref": ref, "status": "PAID", "waiting": "confirmacao_whatsapp"}
+        if not row["token"]:
+            token = f"ANL-{secrets.token_hex(8).upper()}"
+            cur.execute("UPDATE orders SET token=%s WHERE ref=%s", (token, ref))
+            row = fetch_order(cur, ref)
+
+        wa_status, wa_error = send_whatsapp_product(row)
+        email_status, email_error = ("PENDING", None)
+        if wa_status != "SENT":
+            email_status, email_error = send_pdf_email(row)
+        delivered = wa_status == "SENT" or email_status == "SENT"
+        error = wa_error or email_error
+        now = datetime.now(timezone.utc).isoformat()
+        cur.execute(
+            """UPDATE orders
+               SET whatsapp_status=%s, email_status=%s, delivery_error=%s,
+                   status=%s, delivered_at=%s
+               WHERE ref=%s""",
+            (
+                wa_status, email_status, error,
+                "DELIVERED" if delivered else "PAID",
+                now if delivered else None,
+                ref,
+            ),
+        )
+        if error:
+            log.error("Entrega %s: whatsapp=%s email=%s erro=%s", ref, wa_status, email_status, error)
+        return {
+            "ref": ref,
+            "status": "DELIVERED" if delivered else "PAID",
+            "whatsapp_status": wa_status,
+            "email_status": email_status,
+        }
+
+
+def mark_paid(ref: str, method: str) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    with get_db() as conn, conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
+        cur.execute("SELECT * FROM orders WHERE ref=%s FOR UPDATE", (ref,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Pedido não encontrado.")
+        if row["status"] == "PENDING":
+            token = row["token"] or f"ANL-{secrets.token_hex(8).upper()}"
+            cur.execute(
+                "UPDATE orders SET status='PAID', payment_method=%s, token=%s, paid_at=%s WHERE ref=%s",
+                (method, token, now, ref),
+            )
+    return deliver_if_ready(ref)
+
 
 # ===========================================================================
-# 4. SCHEMAS (PYDANTIC)
+# 4. SCHEMAS
 # ===========================================================================
-class WyzeCheckoutIn(BaseModel):
+class CheckoutIn(BaseModel):
     nome: str = Field(..., min_length=2)
     email: EmailStr
     whatsapp: str = Field(..., min_length=8)
     cpf: str | None = None
-    curso: str
-    valor: float
+    curso_slug: str
 
-class PortalAccessIn(BaseModel):
-    last_digits: str = Field(..., min_length=4, max_length=4)
+
+class AdminConfirmIn(BaseModel):
+    ref: str
+    valor_cents: int
+
 
 # ===========================================================================
-# 5. APLICAÇÃO FASTAPI
+# 5. APLICAÇÃO
 # ===========================================================================
-app = FastAPI(title="ANALUS API", version="5.0.0")
-
+app = FastAPI(title="ANALUS API", version="7.0.0-whatsapp")
 app.add_middleware(
-    CORSMiddleware, allow_origins=["*"], allow_credentials=False, allow_methods=["*"], allow_headers=["*"]
+    CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
 )
 
+
 @app.on_event("startup")
-def on_startup() -> None:
+def startup() -> None:
     init_db()
 
+
 @app.get("/", response_class=HTMLResponse)
-def serve_home() -> HTMLResponse:
-    file_path = BASE_DIR / "index.html"
-    if file_path.exists():
-        return HTMLResponse(content=file_path.read_text(encoding="utf-8"))
-    return HTMLResponse(content="<h1>ANALUS API online</h1>")
+def home():
+    f = BASE_DIR / "index.html"
+    return (
+        HTMLResponse(f.read_text(encoding="utf-8"))
+        if f.exists()
+        else HTMLResponse("<h1>ANALUS API online</h1>")
+    )
+
+
+def create_order(p: CheckoutIn) -> tuple[str, dict]:
+    course = resolve_course(p.curso_slug)
+    ref = f"ANALUS{secrets.token_hex(4).upper()}"
+    now = datetime.now(timezone.utc).isoformat()
+    with get_db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO orders
+               (ref, nome, email, whatsapp, cpf, curso_slug, curso_titulo,
+                pdf_filename, valor_cents, status, created_at)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s)""",
+            (
+                ref, p.nome, p.email, normalize_whatsapp(p.whatsapp), p.cpf,
+                p.curso_slug.strip().lower(), course["title"], course["pdf"],
+                course["amount_cents"], now,
+            ),
+        )
+    return ref, course
+
+
+@app.post("/api/orders")
+def create_order_route(p: CheckoutIn):
+    ref, course = create_order(p)
+    return {
+        "ref": ref,
+        "curso": course["title"],
+        "amount_cents": course["amount_cents"],
+        "whatsapp_confirm_text": f"CONFIRMAR {ref}",
+    }
+
 
 @app.post("/api/wyzecash/create")
-def create_wyze_payment(payload: WyzeCheckoutIn):
+def create_wyze_payment(p: CheckoutIn):
     if not wyzecash:
-        raise HTTPException(status_code=500, detail="WyzeCash não configurado no servidor.")
-    
+        raise HTTPException(500, "WyzeCash não configurado.")
+    ref, course = create_order(p)
     try:
-        # 1. Gera a referência ANTES de chamar a API
-        tx_ref = f"ANALUS{secrets.token_hex(4).upper()}"
-
-        # 2. Cria a cobrança no WyzeCash
-        cobranca = wyzecash.payments.create(
-            amount=int(payload.valor * 100), # Valor em centavos
-            description=f"ANALUS - {payload.curso}",
-            reference=tx_ref, 
-            metadata={"ref": tx_ref} 
+        cob = wyzecash.payments.create(
+            amount=course["amount_cents"],
+            description=f"ANALUS - {course['title']}",
+            reference=ref,
+            metadata={"ref": ref},
         )
-        
-        copia_e_cola = cobranca.get("copyPaste")
-        qr_code_base64 = cobranca.get("qrCodeImage")
-
-        if not copia_e_cola:
-            raise HTTPException(status_code=500, detail="WyzeCash não retornou o código Pix.")
-
-        # 3. Salva o pedido no banco de dados com status PENDING
-        course = resolve_course(payload.curso)
-        now_iso = datetime.now(timezone.utc).isoformat()
-        
-        with get_db() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """INSERT INTO orders (ref, nome, email, whatsapp, cpf, curso_slug, curso_titulo, pdf_filename, valor, status, created_at) 
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDING', %s)""",
-                    (tx_ref, payload.nome, payload.email, payload.whatsapp, payload.cpf, course["slug"], course["title"], course["pdf_filename"], payload.valor, now_iso)
-                )
-        
-        # 4. Retorna o Pix para o app.js
-        return {
-            "ref": tx_ref,
-            "qr_code": qr_code_base64, 
-            "copy_paste": copia_e_cola
-        }
-        
     except WyzeCashError as e:
-        raise HTTPException(status_code=400, detail=f"Erro no WyzeCash: {e.message}")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Erro interno: {str(e)}")
+        raise HTTPException(400, f"Erro no WyzeCash: {e.message}")
+    if not cob.get("copyPaste"):
+        raise HTTPException(500, "WyzeCash não retornou o código Pix.")
+    return {
+        "ref": ref,
+        "qr_code": cob.get("qrCodeImage"),
+        "copy_paste": cob.get("copyPaste"),
+        "amount_cents": course["amount_cents"],
+        "whatsapp_confirm_text": f"CONFIRMAR {ref}",
+    }
+
 
 @app.post("/api/wyzecash/webhook")
 async def wyzecash_webhook(request: Request):
     payload = await request.body()
-    
-    # Validação de segurança do Webhook
-    if WYZECASH_WEBHOOK_SECRET:
-        try:
-            # Verifica o cabeçalho novo (x-wyzecash-signature) ou antigo (x-bukio-signature)
-            assinatura = request.headers.get("x-wyzecash-signature") or request.headers.get("x-bukio-signature")
-            evento = verify_webhook(payload, assinatura, WYZECASH_WEBHOOK_SECRET)
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Assinatura inválida: {str(e)}")
-    else:
-        # Fallback para testes (quando o segredo não está configurado)
-        try:
-            evento = json.loads(payload.decode("utf-8"))
-        except Exception:
-            raise HTTPException(status_code=400, detail="Payload inválido.")
+    if not WYZECASH_WEBHOOK_SECRET:
+        raise HTTPException(500, "Webhook WyzeCash sem segredo configurado.")
+    sig = request.headers.get("x-wyzecash-signature") or request.headers.get("x-bukio-signature")
+    try:
+        evento = verify_webhook(payload, sig, WYZECASH_WEBHOOK_SECRET)
+    except Exception:
+        raise HTTPException(400, "Assinatura inválida.")
+    if evento.get("event") != "payment.paid":
+        return {"status": "ignored"}
+    data = evento.get("data", {}) or {}
+    ref = (data.get("metadata") or {}).get("ref") or data.get("reference")
+    paid_cents = data.get("amount") or data.get("amount_cents")
+    if not ref:
+        return {"status": "ignored"}
+    with get_db() as conn, conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
+        row = fetch_order(cur, ref)
+        if not row:
+            return {"status": "ignored"}
+        if row["status"] in ("PAID", "DELIVERED"):
+            return {"status": "already_paid"}
+        if paid_cents is None or int(paid_cents) != row["valor_cents"]:
+            log.error("Webhook %s: valor %s diverge de %s", ref, paid_cents, row["valor_cents"])
+            raise HTTPException(400, "Valor pago diverge do pedido.")
+    return mark_paid(ref, "wyzecash")
 
-    # Processa o evento de pagamento aprovado
-    if evento.get("event") == "payment.paid":
-        ref = evento.get("data", {}).get("metadata", {}).get("ref") or evento.get("data", {}).get("reference")
-        
-        if ref:
-            now_iso = datetime.now(timezone.utc).isoformat()
-            
-            with get_db() as conn:
-                with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
-                    cur.execute("SELECT * FROM orders WHERE ref = %s", (ref,))
-                    row = cur.fetchone()
-                    
-                    # Se o pedido existe e ainda não foi marcado como PAGO
-                    if row and row["status"] != "PAID":
-                        token = f"ANL-{secrets.token_hex(8).upper()}"
-                        pdf_path = MATERIALS_DIR / row["pdf_filename"]
-                        
-                        # Tenta enviar o e-mail
-                        email_status, _, _ = send_course_pdf_email(
-                            recipient_email=row["email"],
-                            student_name=row["nome"],
-                            course_title=row["curso_titulo"],
-                            pdf_path=pdf_path,
-                            access_token=token,
-                            ref_id=ref
-                        )
-                        
-                        # Atualiza o banco com o status do pagamento e do envio do e-mail
-                        cur.execute(
-                            """UPDATE orders SET status = 'PAID', token = %s, email_status = %s, paid_at = %s WHERE ref = %s""",
-                            (token, email_status, now_iso, ref)
-                        )
-                        print(f"Pagamento confirmado para {ref}. E-mail enviado com status: {email_status}")
 
-    # Sempre retorna 200 OK para a WyzeCash parar de tentar enviar o evento
-    return {"status": "success"}
+@app.post("/api/admin/confirm-recargapay")
+def admin_confirm_recargapay(
+    p: AdminConfirmIn, x_admin_token: str = Header(default="")
+):
+    if not ADMIN_TOKEN or not secrets.compare_digest(x_admin_token, ADMIN_TOKEN):
+        raise HTTPException(401, "Token admin inválido.")
+    with get_db() as conn, conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
+        row = fetch_order(cur, p.ref)
+        if not row:
+            raise HTTPException(404, "Pedido não encontrado.")
+        if p.valor_cents != row["valor_cents"]:
+            raise HTTPException(400, "Valor conferido diverge do pedido.")
+    return mark_paid(p.ref, "recargapay_manual")
 
-@app.post("/api/portal/access")
-def validate_portal_access(payload: PortalAccessIn):
-    with get_db() as conn:
-        with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
-            cur.execute("SELECT * FROM orders WHERE whatsapp LIKE %s AND status = 'PAID'", (f"%{payload.last_digits}",))
-            row = cur.fetchone()
-            
-    if not row:
-        raise HTTPException(status_code=404, detail="Acesso negado. Nenhuma compra ativa encontrada com esses dígitos.")
-        
-    return {"status": "success", "message": "Acesso liberado", "token": row["token"]}
 
-# ===========================================================================
-# 6. ROTAS DE FORMULÁRIOS (Contratos, Newsletter, B2B)
-# ===========================================================================
-@app.post("/api/contracts")
-async def create_contract(request: Request):
+@app.get("/api/whatsapp/webhook")
+def whatsapp_verify(
+    hub_mode: str = Query(default="", alias="hub.mode"),
+    hub_verify_token: str = Query(default="", alias="hub.verify_token"),
+    hub_challenge: str = Query(default="", alias="hub.challenge"),
+):
+    if hub_mode == "subscribe" and WHATSAPP_VERIFY_TOKEN and hub_verify_token == WHATSAPP_VERIFY_TOKEN:
+        return PlainTextResponse(hub_challenge)
+    raise HTTPException(403, "Verificação recusada.")
+
+
+REF_RE = re.compile(r"ANALUS[0-9A-F]{8}", re.IGNORECASE)
+
+
+@app.post("/api/whatsapp/webhook")
+async def whatsapp_inbound(request: Request):
     try:
         payload = await request.json()
-        protocolo = f"CTR-{secrets.token_hex(3).upper()}"
-        print(f"Nova solicitação de contrato: {protocolo} - {payload}")
-        return {"status": "success", "protocolo": protocolo}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        return {"status": "ignored"}
+    results = []
+    for entry in payload.get("entry", []) or []:
+        for change in entry.get("changes", []) or []:
+            value = change.get("value", {}) or {}
+            for message in value.get("messages", []) or []:
+                sender = normalize_whatsapp(message.get("from", ""))
+                text = ((message.get("text") or {}).get("body") or "").strip()
+                match = REF_RE.search(text)
+                if not match:
+                    continue
+                ref = match.group(0).upper()
+                with get_db() as conn, conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
+                    row = fetch_order(cur, ref)
+                    if not row:
+                        continue
+                    if normalize_whatsapp(row["whatsapp"]) != sender:
+                        log.warning("Confirmação %s de número divergente", ref)
+                        continue
+                    if not row["whatsapp_confirmed_at"]:
+                        cur.execute(
+                            "UPDATE orders SET whatsapp_confirmed_at=%s WHERE ref=%s",
+                            (datetime.now(timezone.utc).isoformat(), ref),
+                        )
+                results.append(deliver_if_ready(ref))
+    return {"status": "success", "results": results}
+
+
+@app.get("/api/orders/{ref}/status")
+def order_status(ref: str):
+    with get_db() as conn, conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
+        row = fetch_order(cur, ref)
+    if not row:
+        raise HTTPException(404, "Pedido não encontrado.")
+    return {
+        "ref": ref,
+        "status": row["status"],
+        "curso": row["curso_titulo"],
+        "valor_cents": row["valor_cents"],
+        "payment_method": row["payment_method"],
+        "whatsapp_confirmed": bool(row["whatsapp_confirmed_at"]),
+        "whatsapp_status": row["whatsapp_status"],
+        "email_status": row["email_status"],
+    }
+
+
+@app.get("/materials/{filename}")
+def download_material(filename: str, token: str = ""):
+    safe = Path(filename).name
+    if safe != filename or not safe.lower().endswith(".pdf") or not token:
+        raise HTTPException(403, "Acesso negado.")
+    with get_db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT 1 FROM orders
+               WHERE token=%s AND pdf_filename=%s AND status IN ('PAID','DELIVERED')""",
+            (token, safe),
+        )
+        if not cur.fetchone():
+            raise HTTPException(403, "Acesso negado.")
+    target = (MATERIALS_DIR / safe).resolve()
+    if MATERIALS_DIR.resolve() not in target.parents or not target.is_file():
+        raise HTTPException(404, "PDF não encontrado.")
+    return FileResponse(target, media_type="application/pdf", filename=safe)
+
+
+@app.post("/api/contracts")
+async def create_contract(request: Request):
+    payload = await request.json()
+    protocolo = f"CTR-{secrets.token_hex(3).upper()}"
+    log.info("Contrato %s: %s", protocolo, payload)
+    return {"status": "success", "protocolo": protocolo}
+
 
 @app.post("/api/newsletter")
 async def subscribe_newsletter(request: Request):
-    try:
-        payload = await request.json()
-        print(f"Novo inscrito na newsletter: {payload.get('email')}")
-        return {"status": "success", "message": "Cadastro confirmado. Obrigado!"}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    payload = await request.json()
+    log.info("Newsletter: %s", payload.get("email"))
+    return {"status": "success", "message": "Cadastro confirmado. Obrigado!"}
+
 
 @app.post("/api/b2b")
 async def request_b2b(request: Request):
-    try:
-        payload = await request.json()
-        protocolo = f"B2B-{secrets.token_hex(3).upper()}"
-        print(f"Nova demanda B2B: {protocolo} - {payload}")
-        return {"status": "success", "protocolo": protocolo}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@app.get("/materials/{filename}")
-def download_material(filename: str) -> FileResponse:
-    safe_name = Path(filename).name
-    if safe_name != filename or not safe_name.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Nome de arquivo inválido.")
-    target = (MATERIALS_DIR / safe_name).resolve()
-    if not str(target).startswith(str(MATERIALS_DIR.resolve())):
-        raise HTTPException(status_code=403, detail="Acesso negado.")
-    if not target.exists() or not target.is_file():
-        raise HTTPException(status_code=404, detail="PDF do curso não encontrado.")
-    return FileResponse(path=target, media_type="application/pdf", filename=safe_name)
+    payload = await request.json()
+    protocolo = f"B2B-{secrets.token_hex(3).upper()}"
+    log.info("B2B %s: %s", protocolo, payload)
+    return {"status": "success", "protocolo": protocolo}
