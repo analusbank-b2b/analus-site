@@ -732,6 +732,170 @@ footer p, footer a { line-height: 1.8; }
 }
 </style>
 
+
+<style id="analus-checkout-modal-integration">
+/* Checkout ANALUS em modal: camada isolada para preservar o CSS original do site. */
+.analus-checkout-modal{
+  position:fixed; inset:0; z-index:9990; display:flex; align-items:center;
+  justify-content:center; padding:clamp(12px,3vw,32px);
+  background:rgba(17,22,25,.58); backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px); overflow-y:auto;
+  opacity:0; visibility:hidden; transition:opacity .22s ease,visibility .22s ease;
+}
+.analus-checkout-modal.is-open{opacity:1;visibility:visible}
+.analus-checkout-modal.hidden{display:none!important}
+body.checkout-modal-open{overflow:hidden}
+.analus-checkout-dialog{
+  position:relative; width:min(760px,100%); max-height:min(92vh,940px);
+  overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--border);
+  border-radius:var(--radius); background:var(--background);
+  box-shadow:0 28px 90px rgba(0,0,0,.24);
+  transform:translateY(12px) scale(.99); transition:transform .22s ease;
+}
+.analus-checkout-modal.is-open .analus-checkout-dialog{transform:none}
+.analus-checkout-close{
+  position:sticky; top:12px; float:right; z-index:3; margin:12px 12px -44px 0;
+  width:36px;height:36px;border:1px solid var(--border);border-radius:50%;
+  background:var(--paper);color:var(--foreground);font-size:25px;line-height:1;
+  display:grid;place-items:center;cursor:pointer;box-shadow:var(--shadow-quiet);
+}
+.analus-checkout-modal-heading{
+  padding:34px 42px 8px;text-align:center;
+}
+.analus-checkout-modal-heading h2{
+  margin:9px 0 7px;color:var(--foreground);font-size:clamp(24px,4vw,34px);
+  line-height:1.15;font-weight:600;letter-spacing:-.035em;
+}
+.analus-checkout-modal-heading>p:last-child{
+  max-width:540px;margin:0 auto;color:var(--muted);font-size:13px;line-height:1.65;
+}
+.analus-checkout-modal #checkout{
+  display:block!important;padding:12px 34px 34px;background:transparent;
+}
+.analus-checkout-modal #checkout .wrap{max-width:none;width:100%;padding:0}
+.analus-checkout-modal #checkout>.wrap>.eyebrow,
+.analus-checkout-modal #checkout>.wrap>.section-title,
+.analus-checkout-modal #checkout>.wrap>.section-sub{display:none}
+.analus-checkout-modal #checkout .checkout-box{
+  max-width:none;padding:24px;border:1px solid var(--border);
+  background:var(--paper);box-shadow:none;
+}
+.analus-checkout-modal #checkoutCourseLine{
+  padding:14px 16px;margin-bottom:20px;border:1px solid var(--border);
+  border-radius:var(--radius-sm);background:var(--background);font-size:13px;
+}
+.analus-checkout-modal #pixArea{margin-top:22px}
+.analus-checkout-modal #pixArea .pay-info{margin-bottom:14px}
+.analus-checkout-modal #loginAluno{margin-top:18px}
+@media(max-width:640px){
+  .analus-checkout-modal{padding:8px;align-items:flex-end}
+  .analus-checkout-dialog{max-height:94dvh;border-radius:16px 16px 10px 10px}
+  .analus-checkout-modal-heading{padding:28px 22px 8px}
+  .analus-checkout-modal #checkout{padding:10px 14px 20px}
+  .analus-checkout-modal #checkout .checkout-box{padding:17px}
+  .analus-checkout-close{top:8px;margin:8px 8px -44px 0}
+}
+@media(prefers-reduced-motion:reduce){
+  .analus-checkout-modal,.analus-checkout-dialog{transition:none}
+}
+</style>
+<style>
+
+/* ===== ANALUS | refinamento estrutural e visual ===== */
+:root{--content-width:1180px;--text-width:760px;--section-space:clamp(58px,6.2vw,88px)}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-padding-top:92px}
+body{overflow-x:clip}
+main section{padding-block:var(--section-space)}
+main section>.wrap{width:min(100% - 48px,var(--content-width));max-width:var(--content-width);margin-inline:auto}
+main section>.wrap>:is(.eyebrow,.section-title,.section-sub){text-align:center;margin-inline:auto}
+main section>.wrap>.eyebrow{display:block;width:fit-content;max-width:100%;margin-bottom:12px}
+.section-title{max-width:900px;font-size:clamp(27px,3.1vw,39px);line-height:1.2;letter-spacing:-.04em;text-wrap:balance}
+.section-sub{max-width:780px;margin:0 auto 34px;line-height:1.8;text-wrap:pretty}
+p,li{overflow-wrap:anywhere}
+.hero{min-height:min(760px,82vh);display:grid;align-items:center;padding-block:clamp(56px,8vh,96px)}
+.hero .wrap{width:min(100% - 48px,980px);margin-inline:auto;text-align:center}
+.hero h1{max-width:850px;margin:10px auto 18px;text-wrap:balance}
+.hero-intro{max-width:660px;margin:0 auto 28px;color:var(--ink-soft);font-size:clamp(14px,1.2vw,16px);line-height:1.8;text-wrap:pretty}
+.hero-actions,.cta-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px}
+.hero-actions .btn{min-width:190px}
+header .wrap,footer .wrap{width:min(100% - 48px,var(--content-width));margin-inline:auto}
+header .wrap{gap:clamp(12px,2vw,26px)}
+header nav{align-items:center;justify-content:flex-end;gap:clamp(10px,1.45vw,22px)}
+header nav a{white-space:nowrap}
+.grid2,.form-grid,.price-cards{align-items:stretch}
+.grid2>*,.price-cards>*,.form-grid>*{min-width:0}
+.panel,.course-card,.lesson,.sim-box,.checkout-box{min-width:0}
+.panel h3,.course-card h3,.sim-box h3,.checkout-box h3{text-wrap:balance}
+.panel p,.course-card p,.lesson p,.sim-box p,.checkout-box p{max-width:68ch}
+#treinamento-b2b .section-sub{max-width:850px}
+#treinamento-b2b .grid2>div{padding:clamp(20px,2.5vw,30px)}
+#duvidas details{padding-inline:clamp(4px,1vw,12px)}
+#duvidas details summary{font-weight:500;text-wrap:pretty}
+#duvidas details p{max-width:78ch;line-height:1.8}
+#cursos #coursePanel{min-width:0}
+#courseTabs .tab-btn{text-align:center;text-wrap:balance}
+#contato .panel{max-width:920px;margin-inline:auto}
+#contato .panel p{max-width:72ch}
+footer .cols{align-items:start}
+footer .cols>div{min-width:0}
+.btn{white-space:normal;text-align:center}
+a,button,input,select,textarea{touch-action:manipulation}
+:focus-visible{outline:3px solid var(--sky-strong);outline-offset:3px}
+.analus-deck{width:100%}
+.analus-deck-scene{max-width:100%}
+.analus-deck-scene h3,.analus-deck-scene>p{overflow-wrap:anywhere}
+.analus-checkout-dialog{width:min(760px,100%)}
+.analus-checkout-modal-heading h2{text-wrap:balance}
+@media(hover:hover) and (pointer:fine){.panel:hover,.course-card:hover,.sim-box:hover{transform:translateY(-2px)}}
+@media(max-width:1050px){
+ header .wrap{flex-wrap:wrap;justify-content:center}
+ header nav{width:100%;justify-content:center;flex-wrap:wrap}
+ header nav a{font-size:11px}
+}
+@media(max-width:760px){
+ :root{--section-space:54px}
+ main section>.wrap,header .wrap,footer .wrap{width:calc(100% - 36px)}
+ header .wrap{gap:8px;padding-block:10px}
+ header nav{justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:5px 2px 8px;gap:18px}
+ header nav::-webkit-scrollbar{display:none}
+ header nav a{flex:0 0 auto;font-size:11px}
+ header nav a:last-child{padding:8px 12px}
+ .hero{min-height:auto;padding-block:54px 62px}
+ .hero .wrap{width:calc(100% - 36px)}
+ .hero .hero-mark{width:104px;height:114px}
+ .hero .analus{font-size:42px;letter-spacing:.27em;margin-right:-.27em}
+ .hero h1{font-size:clamp(24px,6.2vw,31px);line-height:1.25}
+ .hero-intro{font-size:14px}
+ .hero-actions{display:grid;grid-template-columns:1fr;width:min(100%,420px);margin-inline:auto}
+ .hero-actions .btn{width:100%;min-width:0}
+ .section-title{font-size:clamp(25px,6vw,31px)}
+ .section-sub{font-size:13px;margin-bottom:26px}
+ .grid2{grid-template-columns:1fr}
+ #courseTabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #courseTabs .tab-btn{min-width:0;min-height:58px;padding:12px 9px}
+ .cta-row{align-items:stretch}
+ .cta-row .btn{width:100%;flex:1 1 100%}
+ .analus-deck{min-height:650px}
+ .analus-deck-stage{min-height:500px}
+ .analus-deck-controls{bottom:12px}
+ .analus-checkout-modal{padding:8px}
+ footer .cols{gap:26px}
+}
+@media(max-width:420px){
+ main section>.wrap,header .wrap,footer .wrap{width:calc(100% - 30px)}
+ .hero .wrap{width:calc(100% - 30px)}
+ .section-title{font-size:24px}
+ .panel,.course-card,.lesson,.sim-box,.checkout-box{padding:18px}
+ .analus-deck{padding-inline:13px}
+ .analus-deck-wordmark{font-size:38px}
+}
+@media(prefers-reduced-motion:reduce){
+ html{scroll-behavior:auto}
+ *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+
+</style>
 </head>
 <body><div aria-hidden="true" class="bg-film"></div>
 <header>
@@ -755,9 +919,12 @@ footer p, footer a { line-height: 1.8; }
 <p class="analus">ANALUS</p>
 
 
-<h1>Coordenação Comercial & Treinamento B2B - Oratória, Vendas e IA | Brasil 
-
-</ul>
+<h1>Coordenação Comercial &amp; Treinamento B2B — Oratória, Vendas e IA | Brasil</h1>
+<p class="hero-intro">Coordenação comercial de ativos, desenvolvimento de equipes e treinamento prático em vendas, oratória e inteligência artificial.</p>
+<div class="hero-actions" aria-label="Ações principais">
+ <a class="btn btn-dark" href="#coordenacao">Solicitar uma triagem</a>
+ <a class="btn btn-outline" href="#cursos">Conhecer os cursos</a>
+</div>
 </div>
 </section>
 
@@ -854,7 +1021,7 @@ footer p, footer a { line-height: 1.8; }
           <div class="analus-deck-wordmark">ANALUS</div>
           <p>Vamos conversar sobre seu ativo?</p>
           <a class="analus-deck-cta" href="#contratacao">SOLICITAR MINHA TRIAGEM</a>
-          <span class="analus-deck-small">Base em Natal/RN · Outras regiões sob avaliação</span>
+          
         </article>
       </div>
 
@@ -950,7 +1117,7 @@ footer p, footer a { line-height: 1.8; }
 <section id="cursos">
 <div class="wrap">
 
-  <h2 class="section-title">Treinamento B2B • Oratória | Vendas | IA. </h2>
+  <h2 class="section-title">Treinamento B2B • Oratória | Vendas |. </h2>
 <p class="section-sub">Escolha um bloco avulso por R$ 32,33 ou leve a obra completa, com os 4 cursos juntos, por R$ 97,00. Pagamento somente via Pix. Após a confirmação, você recebe o link de acesso por e-mail, WhatsApp e Direct do Instagram.</p>
 <div aria-label="Cursos" class="tabs" id="courseTabs" role="tablist"></div>
 <div aria-live="polite" id="coursePanel"></div>
@@ -959,6 +1126,14 @@ footer p, footer a { line-height: 1.8; }
 </div>
 </section>
 <!-- CHECKOUT PIX -->
+<div class="analus-checkout-modal hidden" id="checkoutModal" aria-hidden="true">
+<div class="analus-checkout-dialog" role="dialog" aria-modal="true" aria-labelledby="checkoutModalTitle">
+<button class="analus-checkout-close" id="checkoutClose" type="button" aria-label="Fechar janela de pagamento">×</button>
+<div class="analus-checkout-modal-heading">
+<p class="eyebrow">Área segura de compra • ANALUS</p>
+<h2 id="checkoutModalTitle">Finalize sua inscrição</h2>
+<p>Confira o curso, informe seus dados e gere seu Pix sem sair desta página.</p>
+</div>
 <section class="checkout" id="checkout">
 <div class="wrap">
 <p class="eyebrow">Gateway ANALUS • Somente Pix</p>
@@ -1007,6 +1182,8 @@ footer p, footer a { line-height: 1.8; }
 </div>
 </div>
 </section>
+</div>
+</div>
 <!-- PORTAL DO ALUNO -->
 <section class="portal hidden" id="portal">
 <div class="wrap">
@@ -1023,7 +1200,7 @@ footer p, footer a { line-height: 1.8; }
 <div class="wrap">
 
 <h2 class="section-title">Treinamento Corporativo • In Company | Um investimento, não um custo</h2>
-<h2 class="section-sub">Empresas perdem venda, tempo e cliente quando a equipe improvisa a conversa, não diagnostica antes de dar preço e não acompanha depois da proposta. O treinamento ANALUS ataca exatamente esses três pontos — diagnóstico, proposta e follow-up — com rotina diária de 5 minutos e ferramentas prontas para usar no dia seguinte.</h2>
+<p class="section-sub">Empresas perdem venda, tempo e cliente quando a equipe improvisa a conversa, não diagnostica antes de dar preço e não acompanha depois da proposta. O treinamento ANALUS ataca exatamente esses três pontos — diagnóstico, proposta e follow-up — com rotina diária de 5 minutos e ferramentas prontas para usar no dia seguinte.</p>
 <div class="grid2">
 <div>
 <h3>Os problemas que ele resolve</h3>
@@ -3697,8 +3874,7 @@ function selectCourseForCheckout(id){
   const c = COURSES[id];
   document.getElementById("checkoutCourseName").textContent = c.title + (id==="livro" ? " — obra completa" : "");
   document.getElementById("checkoutCoursePrice").textContent = c.priceText;
-  document.getElementById("checkout").scrollIntoView({behavior:"smooth"});
-  document.getElementById("b-nome").focus();
+  openCheckoutModal();
 }
 
 /* ---------- PIX EMV (CRC16-CCITT, como no v2) ---------- */
@@ -3762,14 +3938,14 @@ document.getElementById("checkoutForm").addEventListener("submit", async functio
     if(!qrSrc && d.copy_paste) qrSrc = qrFromText(d.copy_paste);
     currentOrder = {nome, email, whatsapp, cpf, courseId: c.id, courseTitle: c.title, price: c.price, ref: d.ref, gateway: true};
     saveLocal("analus_pedidos", currentOrder);
-    renderPix(currentOrder, d.copy_paste || "", qrSrc, "Pix gerado. Assim que o pagamento for confirmado, o material chega automaticamente no seu e-mail (confira também o spam).");
-    showMsg(msg, "Pix pronto! Pague no app do seu banco — o envio do curso é automático após a confirmação.", "ok");
+    renderPix(currentOrder, d.copy_paste || "", qrSrc, "Pix gerado. Após a confirmação do pagamento pelo gateway, o acesso será liberado conforme a configuração do servidor. Confira também seu e-mail e a caixa de spam.");
+    showMsg(msg, "Pix pronto! Pague no aplicativo do seu banco. A confirmação e a entrega dependem da validação do pagamento e da configuração do servidor.", "ok");
   }catch(err){
     // Fallback: Pix manual com liberação pelo WhatsApp (backend/gateway indisponível)
     const ref = makeRef(c.id), emv = pixEmv(c.price, ref);
     currentOrder = {nome, email, whatsapp, cpf, courseId: c.id, courseTitle: c.title, price: c.price, ref, gateway: false};
     saveLocal("analus_pedidos", currentOrder);
-    renderPix(currentOrder, emv, qrFromText(emv), "Gateway indisponível no momento. Pague o Pix acima e avise a ANALUS no WhatsApp com o comprovante para liberar o acesso.");
+    renderPix(currentOrder, emv, qrFromText(emv), "Gateway indisponível no momento. Este Pix é manual: após pagar, envie o comprovante à ANALUS pelo WhatsApp para validação e liberação do acesso.");
     const old = document.getElementById("pixManualNotice"); if(old) old.remove();
     const n = document.createElement("div"); n.id = "pixManualNotice"; n.className = "panel mt";
     n.innerHTML = '<p><strong>Próximo passo:</strong> depois de pagar, envie o comprovante pelo WhatsApp.</p>';
@@ -3892,6 +4068,49 @@ document.getElementById("newsForm").addEventListener("submit", async function(e)
     msg.appendChild(document.createElement("br"));
     msg.appendChild(link);
   }
+});
+
+/* ---------- CHECKOUT EM JANELA INTEGRADA ---------- */
+let checkoutPreviousFocus = null;
+function openCheckoutModal(){
+  const modal = document.getElementById("checkoutModal");
+  if(!modal) return;
+  checkoutPreviousFocus = document.activeElement;
+  modal.classList.remove("hidden");
+  modal.classList.add("is-open");
+  modal.setAttribute("aria-hidden", "false");
+  document.body.classList.add("checkout-modal-open");
+  window.setTimeout(() => {
+    const firstField = document.getElementById("b-nome");
+    if(firstField) firstField.focus();
+  }, 80);
+}
+function closeCheckoutModal(){
+  const modal = document.getElementById("checkoutModal");
+  if(!modal || modal.classList.contains("hidden")) return;
+  modal.classList.remove("is-open");
+  modal.classList.add("hidden");
+  modal.setAttribute("aria-hidden", "true");
+  document.body.classList.remove("checkout-modal-open");
+  if(checkoutPreviousFocus && typeof checkoutPreviousFocus.focus === "function"){
+    checkoutPreviousFocus.focus();
+  }
+}
+document.getElementById("checkoutModal").addEventListener("keydown", function(event){
+  if(event.key !== "Tab") return;
+  const focusable = Array.from(this.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'))
+    .filter(el => el.offsetParent !== null);
+  if(!focusable.length) return;
+  const first = focusable[0], last = focusable[focusable.length - 1];
+  if(event.shiftKey && document.activeElement === first){ event.preventDefault(); last.focus(); }
+  else if(!event.shiftKey && document.activeElement === last){ event.preventDefault(); first.focus(); }
+});
+document.getElementById("checkoutClose").addEventListener("click", closeCheckoutModal);
+document.getElementById("checkoutModal").addEventListener("click", function(e){
+  if(e.target === this) closeCheckoutModal();
+});
+document.addEventListener("keydown", function(e){
+  if(e.key === "Escape") closeCheckoutModal();
 });
 
 /* ---------- INIT ---------- */
@@ -4046,15 +4265,19 @@ document.addEventListener("click", function(e) {
   toggle.addEventListener("click", function(){ playing ? pause() : play(); });
   restart.addEventListener("click", function(){ elapsed = 0; render(); play(); });
 
-  // Inicia somente quando o visitante chega à apresentação, não no carregamento da página.
-  if("IntersectionObserver" in window){
+  // Respeita a preferência do visitante: com movimento reduzido, a apresentação fica pausada.
+  const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if(prefersReducedMotion){
+    toggle.textContent = "▶ Reproduzir";
+    toggle.setAttribute("aria-label","Reproduzir apresentação");
+  } else if("IntersectionObserver" in window){
     const observer = new IntersectionObserver(entries => {
       if(entries.some(entry => entry.isIntersecting) && !started){
         play(); observer.disconnect();
       }
     }, {threshold:.22});
     observer.observe(root);
-  } else {
+  } else if(!prefersReducedMotion) {
     play();
   }
   render();
@@ -4063,4 +4286,5 @@ document.addEventListener("click", function(e) {
 
 </body>
 </html>
+
 
